@@ -3,7 +3,13 @@
 
 # Delve
 
-Delve is a powerful, extensible platform for ingesting, transforming, and searching structured, unstructured, and semi-structured data. It is designed for easy local development, robust production deployments, and seamless integration with modern tools and containerization workflows.
+Delve is an open-source data workbench for ops teams, ad-hoc analysis and lightweight ETL. A pipeline search pulls data from anywhere, reshapes it, and sends the results out:
+
+- **Pull:** `request` calls HTTP APIs, `run_query` runs SQL against your databases, and `read_file` reads files.
+- **Reshape:** `eval`, `rex`, `chart`, `transpose` and the rest of Delve's 33 search commands.
+- **Push:** `send_email` mails the results, and scheduled searches run them on a timer.
+
+Dashboards and alerts sit on top of the same searches. Delve runs locally for development and in Docker for production.
 
 ## Features
 - Ingest data from diverse sources (REST API, file tail, syslog, scheduled queries)
@@ -249,6 +255,10 @@ Contributions are welcome! Please see the documentation and open an issue or pul
 Delve is an open-source project maintained in my spare time. 
 
 If you find it useful, please consider [sponsoring me on GitHub](https://github.com/sponsors/notesofcliff)
+
+## Delve or SIEMatic?
+
+Delve and [SIEMatic](https://github.com/McIndi/SIEMatic) are both Django platforms with a pipeline search language, dashboards and alerts, and they do different jobs. Use Delve to work with any data: call APIs, query databases, read files, reshape the results and send them on. Delve is open source under AGPL-3.0. Use SIEMatic for security audit and detection: agents that ship Kubernetes and Keycloak events, findings with severity and MITRE mapping, and retention policies. SIEMatic is source-available under the Business Source License, with commercial licensing and support.
 
 ## License
 Delve is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0). See `LICENSE` for details.
