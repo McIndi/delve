@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <link rel="stylesheet" href="/theme/css/analytics.css">
+{% endblock %}
+
+{% block footer %}
+  {{ super() }}
+  <p class="text-center my-3">
+    <a href="/privacy.html">Privacy</a>
+    <button class="btn btn-outline-secondary btn-sm ms-2" type="button" id="analytics-settings"
+            aria-controls="analytics-preferences" aria-haspopup="dialog" hidden>Analytics preferences</button>
+  </p>
+
+  <dialog class="analytics-dialog" id="analytics-preferences" aria-labelledby="analytics-heading" aria-describedby="analytics-description">
+    <h2 id="analytics-heading">Optional website analytics</h2>
+    <p id="analytics-description">Allow Google Analytics to help us understand how people find and use the McIndi site and its public documentation? You can change your choice in the footer at any time.</p>
+    <p><a href="/privacy.html" target="_blank" rel="noopener">About website analytics (opens in a new tab)</a></p>
+    <p id="analytics-storage-error" role="status" hidden>Your browser could not save this preference. Analytics remains off.</p>
+    <div class="analytics-dialog-actions">
+      <button type="button" id="analytics-decline" autofocus>Reject analytics</button>
+      <button type="button" id="analytics-accept">Allow analytics</button>
+    </div>
+  </dialog>
+  <script defer src="/theme/js/analytics.js" data-measurement-id="{{ config.extra.analytics_measurement_id | e }}"></script>
+{% endblock %}

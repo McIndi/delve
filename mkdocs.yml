@@ -5,6 +5,11 @@ repo_url: https://github.com/McIndi/delve
 
 theme:
   name: mkdocs
+  custom_dir: docs_overrides
+
+extra:
+  # Same web stream as the McIndi website. This applies only to the hosted docs.
+  analytics_measurement_id: G-PLM3XM58W8
 
 plugins:
   - search
