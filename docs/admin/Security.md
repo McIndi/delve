@@ -37,6 +37,14 @@ DELVE_SSL_MODULE = 'builtin'
 - **Monitor Logs**: Regularly monitor application and server logs for suspicious activity.
 - **Database Security**: Secure your database by using strong passwords, enabling encryption, and restricting access.
 
+## Access Model
+Each signed-in user sees and changes only their own events, saved queries, local and global contexts, and uploaded files. This is enforced by the stock search commands (`search`, `join`, `run_query`, `qs_delete`, `qs_update`, `qs_select_related`) on models that have a `user` owner field, by the REST API, and by the Django admin for staff who are not superusers. Superusers can see all rows in the Django admin. Sharing between users is not supported.
+
+Custom search commands, and models or commands you add to `DELVE_SEARCH_COMMANDS`, are not covered and must apply the same rule themselves. The rule does not protect against database administrators, server logs or backups.
+
+## Reporting a Security Problem
+Report problems privately, not in a public issue. The McIndi organization security policy applies: use GitHub private vulnerability reporting for this repository, or email security@mcindi.com.
+
 ---
 
 [Previous: Monitoring and Maintenance](Monitoring_and_Maintenance.md) | [Next: Troubleshooting](Troubleshooting.md)

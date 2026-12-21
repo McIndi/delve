@@ -22,7 +22,7 @@ every lane below reads `OK` for it.
 | 5 | Automation | LAG | Add CI security gates (dependency scan, secret scan, SAST) and a scheduled backup plus scripted restore check; fail pipeline on critical findings. |
 | 6 | Tests | OK | Keep `manage.py test` as a gate and add one smoke test label/suite to explicitly prove install-run-health in CI. |
 | 7 | Docs | WIP | Add a changelog and split docs explicitly by Diataxis sections (tutorial/how-to/reference/explanation) with links from README. |
-| 8 | Security | LAG | Add root `SECURITY.md` with reporting path + threat-model note, then wire dependency/secret/SAST scans and artifact signing into CI publish flow. |
+| 8 | Security | LAG | Reporting path is the McIndi organization security policy and the threat-model note is in `docs/admin/Security.md`; wire dependency/secret/SAST scans and artifact signing into CI publish flow. |
 
 Keep this table's shape stable (one row per lane, status in column 3) so
 it stays `grep`-able - see the rollup convention at the bottom.
