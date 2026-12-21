@@ -124,6 +124,17 @@ class LocalContext(models.Model):
         if not isinstance(self.context, dict):
             raise ValidationError('Context must be a mapping (dict, object)')
 
+def require_active_identity(user):
+    """Every search runs as one real, active user. Fail closed otherwise."""
+    if (
+        user is None
+        or not getattr(user, "is_authenticated", False)
+        or not getattr(user, "is_active", False)
+    ):
+        raise PermissionError("Search needs a signed-in, active user")
+    return user
+
+
 class Query(models.Model):
     """A saved or ad hoc search pipeline that resolves to a list of matching events."""
 
@@ -181,6 +192,7 @@ class Query(models.Model):
     
     def resolve(self, request, context=None, events=None):
         log = logging.getLogger(__name__)
+        require_active_identity(getattr(request, "user", None))
         # I need this so the import for events.models.Event happens after initialization
         search_commands = self.get_search_commands()
         log.debug(f"Found search_commands: {search_commands}")

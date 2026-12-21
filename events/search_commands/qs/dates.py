@@ -59,4 +59,5 @@ def dates(request: HttpRequest, events: QuerySet, argv: List[str], environment: 
         )
     
     log.debug(f"Received {args=}")
-    return events.dates(args.field, args.kind, args.order)
+    from events.search_commands.util import check_current_path
+    return events.dates(check_current_path(args.field), args.kind, args.order)

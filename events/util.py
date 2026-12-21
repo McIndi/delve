@@ -41,17 +41,55 @@ def deep_update(d, u, depth=-1):
     return d
 
 
-def run_query(id, **kwargs):
-    from events.models import Query
+def _explicit(value, forms, what):
+    """Split ``form:value`` where the form is one of ``forms``. No guessing."""
+    text = str(value) if value is not None else ""
+    form, sep, rest = text.partition(":")
+    if not sep or form not in forms or rest == "":
+        raise ValueError(
+            f"{what} must be written as one of: "
+            + ", ".join(f"{f}:<value>" for f in forms)
+        )
+    return form, rest
+
+
+def run_query(id, owner=None, **kwargs):
+    """Run a saved query without a signed-in user (for example from a schedule).
+
+    Both arguments are required and use one explicit form each; nothing is
+    guessed.
+
+    ``id``: ``id:<query uuid>`` or ``name:<query name>``.
+    ``owner``: ``id:<user uuid>`` or ``username:<username>``.
+
+    The query is looked up once, bound to that owner, and must match exactly
+    one saved query. The search runs as that owner, who must be active, and
+    sees only that owner's data. Anything else is refused.
+    """
+    from uuid import UUID
+    from django.db.models import Q
+    from events.models import Query, require_active_identity
+
+    if owner is None:
+        raise ValueError("run_query needs an owner: owner='username:<name>' or owner='id:<uuid>'")
+    owner_form, owner_value = _explicit(owner, ("id", "username"), "owner")
+    query_form, query_value = _explicit(id, ("id", "name"), "query")
     try:
-        query = Query.objects.get(pk=id)
-    except (Query.DoesNotExist, django.core.exceptions.ValidationError):
-        try:
-            query = Query.objects.get(name=id)
-        except Query.DoesNotExist:
-            query = Query(text=id)
+        who = Q(user__pk=UUID(owner_value)) if owner_form == "id" else Q(user__username=owner_value)
+        what = Q(pk=UUID(query_value)) if query_form == "id" else Q(name=query_value)
+    except ValueError:
+        raise ValueError("An id must be a UUID")
+    # One lookup. More than one match, or none, is refused.
+    matches = list(Query.objects.select_related("user").filter(who, what)[:2])
+    if len(matches) != 1:
+        raise ValueError(
+            "Expected exactly one saved query for this owner and id or name, "
+            f"found {len(matches)}"
+        )
+    query = matches[0]
+
     class fake_request:
-        user = query.user
+        user = require_active_identity(query.user)
     events = query.resolve(request=fake_request, context=kwargs)
     return events
 

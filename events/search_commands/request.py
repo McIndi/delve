@@ -18,6 +18,7 @@ import requests
 
 from events.models import Event
 from .decorators import search_command
+from .request_guard import REQUEST_PERMISSION, guarded_session
 
 parser = argparse.ArgumentParser(
     prog="request",
@@ -108,6 +109,9 @@ def make_request(request: HttpRequest, events: Union[QuerySet, List[Dict[str, An
     """
     log = logging.getLogger(__name__)
 
+    if not request.user.has_perm(REQUEST_PERMISSION):
+        raise PermissionError("Permission denied")
+
     log.debug(f"Received {len(argv)} items in argv")
     if "request" in argv:
         argv.pop(argv.index("request"))
@@ -181,7 +185,8 @@ def make_request(request: HttpRequest, events: Union[QuerySet, List[Dict[str, An
             return [event]
 
     log.debug("Sending request")
-    response = requests.request(**kwargs)
+    with guarded_session() as session:
+        response = session.request(**kwargs)
     log.debug(f"Received response: {response}")
     response_json = None
     event = None

@@ -16,9 +16,15 @@ from django.contrib.auth.models import Permission
 
 from events.util import resolve
 from .decorators import search_command
+from .qs._util import validate_field_path
 from .util import (
+    attach_dash_values,
     cast,
     has_permission_for_model,
+    scope_to_user,
+    resolve_model,
+    validate_lookup_path,
+    SharedReadQuerySet,
 )
 
 parser = argparse.ArgumentParser(
@@ -103,7 +109,7 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
     log.info(f"Received argv: {argv}")
     if "join" in argv:
         argv.pop(argv.index("join"))
-    args = join.parser.parse_args(argv)
+    args = join.parser.parse_args(attach_dash_values(argv))
 
     if not events:
         raise ValueError(f"No events found to join.")
@@ -112,22 +118,29 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
 
     search_filters = []
     search_excludes = []
+    term_keys = []
     if args.terms:
         for kv_pair in args.terms:
             log.info(f"Received kv_pair: {kv_pair}")
             key, value = kv_pair.split("=", 1)
+            negated = key.startswith("!")
+            key = ("!" if negated else "") + validate_field_path(key.lstrip("!"))
             value = cast(value)
+            term_keys.append(key.lstrip("!"))
             if key.startswith("!"):
                 key = key.lstrip("!")
                 search_excludes.append(Q(**{key: value}))
             else:
                 search_filters.append(Q(**{key: value}))
-    model = import_string(args.model)
+    model = resolve_model(args.model)
 
     if not has_permission_for_model('view', model, request):
         raise PermissionError("Permission denied")
 
-    ret = model.objects
+    ret = scope_to_user(model.objects.all(), request, mode="read")
+    shared = isinstance(ret, SharedReadQuerySet)
+    for path in term_keys + [o.lstrip("-") for o in (args.order_by or []) if o.strip()]:
+        validate_lookup_path(model, path.strip(), (), shared)
     for search_filter in search_filters:
         ret = ret.filter(search_filter)
     for search_exclude in search_excludes:
@@ -156,6 +169,7 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
 
     if args.order_by:
         order_by = [i.strip() for i in args.order_by if i.strip()]
+        order_by = [("-" if o.startswith("-") else "") + validate_field_path(o.lstrip("-")) for o in order_by]
         log.critical(f"FOUND ORDER_BY: {order_by}")
         ret = ret.order_by(*order_by)
 

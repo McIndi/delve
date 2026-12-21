@@ -61,4 +61,5 @@ def datetimes(request: HttpRequest, events: QuerySet, argv: List[str], environme
         )
     
     log.debug(f"Received {args=}")
-    return events.datetimes(args.field, args.kind, args.order, tzinfo=args.tz)
+    from events.search_commands.util import check_current_path
+    return events.datetimes(check_current_path(args.field), args.kind, args.order, tzinfo=args.tz)

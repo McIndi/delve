@@ -269,7 +269,7 @@ Here is an example template for the custom dashboard:
 
 ### Creating Custom Alerts and Notifications
 
-Delve provides two methods for implementing alerts: search-based alerts using the `send_email` command and processor-based alerts using the `DELVE_PROCESSOR_MAP`.
+Delve provides two methods for implementing alerts: scheduled searches and processor-based alerts using the `DELVE_PROCESSOR_MAP`. The `send_email` search command exists in the code but is absent from the default command registry, so a scheduled search cannot send email by itself; use a processor-based alert for email.
 
 #### Search-based Alerts
 
@@ -287,8 +287,9 @@ search --last-15-minutes text__icontains=fail index=logs
 | qs_annotate count=Count(host)
 | qs_order_by count
 | qs_filter count__gt=100
-| send_email to="team@example.com" subject="High Failure Rate Alert"
 ```
+
+A saved query runs as the user who owns it and sees only that user's events.
 
 2. Schedule the saved query using Django Q:
    1. Ensure the Q cluster is running (`python manage.py qcluster` or via Windows Service)
@@ -300,7 +301,8 @@ search --last-15-minutes text__icontains=fail index=logs
       Name: "High Error Rate Alert"
       Func: "events.util.run_query"
       Hook: None
-      Args: '["High Error Rate Alert"]'  # Use your saved query name here
+      Args: 'name:High Error Rate Alert'  # 'name:<saved query name>' or 'id:<query uuid>' (a Python literal, not JSON)
+      Keyword arguments: owner='username:alice'  # Required: 'username:<name>' or 'id:<user uuid>'
       Schedule Type: CRON
       Cron: */15 * * * *  # Runs every 15 minutes
       ```
@@ -308,6 +310,8 @@ search --last-15-minutes text__icontains=fail index=logs
       - `Repeats`: -1 for infinite repetition
       - `Next Run`: When the schedule should start
       - `Cluster`: Leave as default
+
+The `owner` argument is required. Both the query and the owner use one explicit form, `name:` or `id:` for the query and `username:` or `id:` for the owner; Delve never guesses, so a user whose name looks like an id, or a query whose name looks like an id, is not confused with an id. Delve looks up one saved query that matches both the query and that owner. If none or more than one match, the task fails and nothing runs. A schedule without `owner` fails. The owner must be an active account. Update existing schedules in place. In Django Q2 the Args field holds Python literals such as `'name', 'more'`, and the Keyword arguments field holds `owner='username:alice'`; a JSON list is read as one list argument.
 
 Note: For Windows installations using the Delve service, make sure the service is running to process scheduled tasks (ie. make sure a `qcluster` command is included DELVE_SERVICE_COMMANDS). You can check the service status in Windows Services (services.msc).
 

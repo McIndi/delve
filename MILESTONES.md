@@ -28,8 +28,8 @@ Definition of Done for M0:
   - [ ] Dependencies are pinned.
   - [ ] CI runs one automated dependency-vulnerability scan.
   - [ ] Transport and TLS assumptions are stated somewhere findable.
-  - [ ] `SECURITY.md` exists, with a reporting path and a first
-        threat-model note.
+  - [ ] A security reporting path exists (the McIndi organization security
+        policy) and `docs/admin/Security.md` has a first threat-model note.
 
 ## M1 - Security and Supply-Chain Baseline
 
@@ -48,7 +48,7 @@ artifacts.
 | Automation | CI runs dependency scan, secret scan, and SAST; release job blocks on critical findings. |
 | Tests | Add at least one CI smoke test proving install -> migrate -> run -> basic endpoint access. |
 | Docs | Add changelog and a release/security runbook section that explains new gates and failure handling. |
-| Security | Root `SECURITY.md` exists with reporting path + initial threat model; artifact signing enabled in publish pipeline. |
+| Security | Organization security policy covers reporting; `docs/admin/Security.md` has the initial threat model; artifact signing enabled in publish pipeline. |
 
 Exit criteria: all eight lanes read `OK` for M1 in `PROJECT_STATUS.md`.
 

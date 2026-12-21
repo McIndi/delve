@@ -39,6 +39,21 @@ To assign permissions to a user or group, follow these steps:
 4. In the "Permissions" section, select the permissions you want to assign.
 5. Click "Save" to apply the changes.
 
+## Letting Analysts Search Collected Events
+
+Events belong to the account that ingested them. The log collectors (`tail-files.py`, `syslog-receiver.py`, `keycloak-events.py`) send everything as one account: the service user named by `DELVE_INGEST_USERNAME` (default `delve-ingest`) when they use bearer authentication, or the user name and password you gave them with basic authentication. Other users, superusers included, cannot search those events by default.
+
+To let chosen people search the events of all users:
+
+1. Log in to the Django Admin Interface using your admin credentials.
+2. In "Groups", add a group, for example `analysts`.
+3. Give it two permissions: `events | event | Can view event` and `events | event | Can search and read the events of all users`.
+4. Add the analysts to the group (see below).
+
+The second permission is read only. It lets the person search and read the events of all users with `search` and `join`. It does not let them change or delete events they do not own, run or read anyone else's saved queries, contexts or files, or see account details. `qs_delete` and `qs_update` after such a search still act only on their own events.
+
+No group or user has this permission after an install or upgrade. Superusers do not get it automatically either: grant it to a superuser on purpose if they need it. A scheduled search runs with its owner's permissions, so it reads all events only if its owner holds the permission.
+
 ## Adding a User to a Group
 
 To add a user to a group, follow these steps:

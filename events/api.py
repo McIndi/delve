@@ -85,19 +85,18 @@ class LocalContextViewSet(viewsets.ModelViewSet):
         return self.queryset.filter(user=self.request.user)
     
     def create(self, request, *args, **kwargs):
-        create = True
-        try:
-            instance = self.queryset.filter(name=request.data.get("name")).get()
-            create = False
-        except LocalContext.DoesNotExist:
-            create = True
-
-        if create:
+        # Only the signed-in user's own contexts count when checking the name.
+        instance = (
+            self.get_queryset()
+            .filter(name=request.data.get("name"))
+            .order_by("-modified")
+            .first()
+        )
+        if instance is None:
             return super().create(request, *args, **kwargs)
-        else:
-            kwarg_field: str = self.lookup_url_kwarg or self.lookup_field
-            self.kwargs[kwarg_field] = getattr(instance, kwarg_field)
-            return self.update(request, *args, **kwargs)
+        kwarg_field: str = self.lookup_url_kwarg or self.lookup_field
+        self.kwargs[kwarg_field] = getattr(instance, kwarg_field)
+        return self.update(request, *args, **kwargs)
 
 
 class SearchCommandViewSet(viewsets.ViewSet):

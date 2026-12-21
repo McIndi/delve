@@ -94,6 +94,22 @@ Delve has several specific configuration options that you can set in `settings.p
 - **DELVE_SERVICE_COMMANDS**: The commands specifying the processes for the Delve Supervisor Service to spawn and keep alive.
 - **DELVE_SERVICE_INTERVAL**: The number of seconds to sleep before the next check on the processes for the Delve Supervisor Service.
 
+## The request search command
+
+The `request` search command fetches URLs on behalf of a user, so it is restricted in two ways.
+
+**Permission.** Users need the `events.use_request_command` permission ("Can use the request search command"). No default group has it. Grant it to a user or group in the admin site. Superusers always have it.
+
+**Destinations.** By default a request may only reach public addresses. Delve resolves the host name, checks the resulting address, and connects to that same address, so a changing DNS answer cannot redirect the connection. Every redirect is checked again. These are refused: loopback (127.0.0.0/8, ::1), link-local (169.254.0.0/16 including cloud metadata addresses, fe80::/10), private ranges (10/8, 172.16/12, 192.168/16, fc00::/7), unspecified, multicast and other reserved ranges, plus IPv6 forms that embed an IPv4 address. Proxy environment variables are ignored.
+
+To let users reach an internal source on purpose, set `DELVE_REQUEST_ALLOWED_NETWORKS` (environment variable, or `DELVE_REQUEST_ALLOWED_NETWORKS` in `settings.py` as a list). It takes host names and CIDR networks:
+
+```bash
+DELVE_REQUEST_ALLOWED_NETWORKS="intranet.example.com,10.20.0.0/16"
+```
+
+Allow the narrowest entries you can. A host name entry trusts whatever address that name resolves to, now and later: if its DNS record changes or is controlled by someone else, requests can reach the new address. Prefer CIDR entries for internal hosts. A CIDR entry allows those addresses whatever the name.
+
 ## Example Configuration
 
 Use the existing `delve/settings.py` file in the project root as a reference for available options and environment variable support.

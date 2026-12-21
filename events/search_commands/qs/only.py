@@ -10,7 +10,7 @@ from django.db.models.query import QuerySet
 from django.http import HttpRequest
 
 from events.search_commands.decorators import search_command
-from ._util import parse_field_expressions
+from ._util import parse_field_expressions, validate_field_names
 
 only_parser = argparse.ArgumentParser(
     prog="only",
@@ -51,4 +51,4 @@ def only(request: HttpRequest, events: QuerySet, argv: List[str], environment: D
     log.debug(f"Received {args=}")
     parsed_expressions = parse_field_expressions(args.fields)
     log.debug(f"Parsed expressions: {parsed_expressions}")
-    return events.only(*parsed_expressions)
+    return events.only(*validate_field_names(parsed_expressions))

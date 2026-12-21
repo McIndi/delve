@@ -50,6 +50,6 @@ def aggregate(request: HttpRequest, events: QuerySet, argv: List[str], environme
     log.debug(f"Received {args=}")
     parsed_expressions = parse_field_expressions(args.field_expressions)
     log.debug(f"Parsed expressions: {parsed_expressions}")
-    positional_args, keyword_args = generate_keyword_args(parsed_expressions)
+    positional_args, keyword_args = generate_keyword_args(parsed_expressions, defines_aliases=True)
     log.debug(f"Generated positional_args: {positional_args}, keyword_args: {keyword_args}")
     return events.aggregate(*positional_args, **keyword_args)

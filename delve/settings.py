@@ -76,6 +76,8 @@ https://docs.djangoproject.com/en/5.0/ref/settings/
 # DELVE_INGEST_USERNAME: Local user that ingested events are attributed to. Default: 'delve-ingest'.
 # DELVE_INGEST_LEEWAY: Allowed clock-skew seconds when checking token exp. Default: 30.
 
+# DELVE_REQUEST_ALLOWED_NETWORKS: Comma-separated host names or CIDRs the request search command may reach even if they are internal. Default: '' (public addresses only).
+
 # Note: Please keep this list up to date with any new environment variables added to the settings.
 
 import os
@@ -549,3 +551,12 @@ DELVE_SERVICE_COMMANDS = [
 
 # The number of seconds to sleep between health checks on child processes
 DELVE_SERVICE_INTERVAL = int(os.getenv('DELVE_SERVICE_INTERVAL', 5))
+
+# Host names or CIDR networks the request search command may reach even when
+# they resolve to internal addresses (loopback, private, link-local). By
+# default only public addresses are allowed.
+DELVE_REQUEST_ALLOWED_NETWORKS = [
+    entry.strip()
+    for entry in os.getenv('DELVE_REQUEST_ALLOWED_NETWORKS', '').split(',')
+    if entry.strip()
+]

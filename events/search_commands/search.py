@@ -23,7 +23,7 @@ from django.http import HttpRequest
 
 from events.validators import MustBeFirst
 from events.util import resolve
-from .util import has_permission_for_model
+from .util import attach_dash_values, has_permission_for_model, scope_to_user, resolve_model, validate_lookup_path, SharedReadQuerySet
 
 
 # from events.models import Event
@@ -33,6 +33,7 @@ from .util import has_permission_for_model
 
 from .util import cast
 from .decorators import search_command
+from .qs._util import validate_field_path
 
 from django.db.models import F, Q
 
@@ -65,18 +66,22 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
     log = logging.getLogger(__name__)
     search_filters = []
     search_excludes = []
+    term_keys = []
     if args.terms:
         for kv_pair in args.terms:
             log.info(f"Received kv_pair: {kv_pair}")
             key, value = kv_pair.split("=", 1)
+            negated = key.startswith("!")
+            key = ("!" if negated else "") + validate_field_path(key.lstrip("!"))
             value = cast(value)
+            term_keys.append(key.lstrip("!"))
             if key.startswith("!"):
                 key = key.lstrip("!")
                 search_excludes.append(Q(**{key: value}))
             else:
                 search_filters.append(Q(**{key: value}))
     # search_filters["user"] = request.user.id
-    model = import_string(args.model)
+    model = resolve_model(args.model)
 
     # Now check that the current user has view permission for the model
     if not has_permission_for_model('view', model, request):
@@ -86,6 +91,16 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
         ret = model.objects.using(args.using)
     else:
         ret = model.objects.all()
+    # Only the signed-in user's own rows are ever searched.
+    ret = scope_to_user(ret, request, mode="read")
+    # Check every field path before any query is built: only the model's own
+    # plain fields (and, in a normal search, the owner's plain fields).
+    shared = isinstance(ret, SharedReadQuerySet)
+    to_check = [k for k in term_keys]
+    to_check += [o.lstrip("-") for o in (args.order_by or []) if o.strip()]
+    to_check += list(args.latest_by or [])
+    for path in to_check:
+        validate_lookup_path(model, path.strip(), (), shared)
 
     for search_filter in search_filters:
         ret = ret.filter(search_filter)
@@ -127,6 +142,7 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
 
     if args.order_by:
         order_by = [i.strip() for i in args.order_by if i.strip()]
+        order_by = [("-" if o.startswith("-") else "") + validate_field_path(o.lstrip("-")) for o in order_by]
         log.critical(f"FOUND ORDER_BY: {order_by}")
         ret = ret.order_by(*order_by)
 
@@ -158,6 +174,10 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
     if args.limit is None:
         pass
     else:
+        if not ret.ordered:
+            # Slicing without an order returns rows in no fixed order.
+            fields = {f.name for f in model._meta.get_fields()}
+            ret = ret.order_by(*(("created", "pk") if "created" in fields else ("pk",)))
         ret = ret[args.offset:args.offset + args.limit]
     return ret
 
@@ -283,7 +303,7 @@ def search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], 
 
     if "search" in argv:
         argv.pop(argv.index("search"))
-    args = search.parser.parse_args(argv)
+    args = search.parser.parse_args(attach_dash_values(argv))
     if args.latest and args.latest_by:
         raise ValueError("Cannot specify both --latest and --latest-by")
 

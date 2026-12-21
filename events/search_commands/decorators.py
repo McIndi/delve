@@ -28,7 +28,14 @@ def search_command(parser: argparse.ArgumentParser, input_validators: Optional[L
         def inner(*args: Any, **kwargs: Any) -> Any:
             log = logging.getLogger(__name__)
             log.info(f"Executing search command: {func.__name__}")
-            result = func(*args, **kwargs)
+            from .util import set_path_scope, reset_path_scope
+            token = None
+            if len(args) > 1:
+                token = set_path_scope(args[1])
+            try:
+                result = func(*args, **kwargs)
+            finally:
+                reset_path_scope(token)
             return result
         inner.parser = parser
         inner.input_validators = input_validators

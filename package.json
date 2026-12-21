@@ -1,6 +1,6 @@
 {
   "name": "delve",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "description": "A data tool",
   "private": true,
   "scripts": {

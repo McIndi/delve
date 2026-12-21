@@ -12,8 +12,29 @@ from .models import (
     FileUpload,
 )
 
+class OwnRowsAdminMixin:
+    """Staff who are not superusers see and change only their own rows."""
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        if request.user.is_superuser:
+            return qs
+        return qs.filter(user=request.user)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if not request.user.is_superuser and "user" not in fields:
+            fields.append("user")
+        return fields
+
+    def save_model(self, request, obj, form, change):
+        if not request.user.is_superuser:
+            obj.user = request.user
+        super().save_model(request, obj, form, change)
+
+
 @admin.register(FileUpload)
-class FileUploadAdmin(admin.ModelAdmin):
+class FileUploadAdmin(OwnRowsAdminMixin, admin.ModelAdmin):
     list_display = (
         "id",
         "created",
@@ -31,7 +52,7 @@ class FileUploadAdmin(admin.ModelAdmin):
     )
 
 @admin.register(GlobalContext)
-class GlobalContextAdmin(admin.ModelAdmin):
+class GlobalContextAdmin(OwnRowsAdminMixin, admin.ModelAdmin):
     list_display = (
         "id",
         "created",
@@ -48,7 +69,7 @@ class GlobalContextAdmin(admin.ModelAdmin):
     )
 
 @admin.register(LocalContext)
-class LocalContextAdmin(admin.ModelAdmin):
+class LocalContextAdmin(OwnRowsAdminMixin, admin.ModelAdmin):
     list_display = (
         "id",
         "created",
@@ -67,7 +88,7 @@ class LocalContextAdmin(admin.ModelAdmin):
     )
 
 @admin.register(Event)
-class EventAdmin(admin.ModelAdmin):
+class EventAdmin(OwnRowsAdminMixin, admin.ModelAdmin):
     list_display = (
         "id",
         "created",
@@ -92,7 +113,7 @@ class EventAdmin(admin.ModelAdmin):
     )
 
 @admin.register(Query)
-class QueryAdmin(admin.ModelAdmin):
+class QueryAdmin(OwnRowsAdminMixin, admin.ModelAdmin):
     list_display = (
         "name",
         "id",

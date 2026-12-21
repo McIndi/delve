@@ -47,4 +47,5 @@ def latest(request: HttpRequest, events: QuerySet, argv: List[str], environment:
         )
     
     log.debug(f"Received {args=}")
-    return events.latest(args.field)
+    from events.search_commands.util import check_current_path
+    return events.latest(check_current_path(args.field))

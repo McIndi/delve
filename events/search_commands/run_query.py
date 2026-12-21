@@ -44,11 +44,16 @@ def run_query(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]
     log.debug(f"Found args: {args}")
     name = args.name
     log.debug(f"found name: {name}")
-    try:
-        query = Query.objects.get(name=name)
-    except Query.DoesNotExist:
-        log.exception("Named query does not exist for specified user.")
-        raise
+    # Only the signed-in user's own saved queries; if a name is reused,
+    # the most recently modified one wins.
+    query = (
+        Query.objects.filter(name=name, user=request.user)
+        .order_by("-modified")
+        .first()
+    )
+    if query is None:
+        log.error("Named query does not exist for specified user.")
+        raise Query.DoesNotExist(f"No saved query named {name!r}")
     new_events = query.resolve(request=request, events=events, context=environment)
     if events:
         if isinstance(new_events, list):
