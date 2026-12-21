@@ -44,6 +44,17 @@ One exception, granted on purpose: the permission `events.search_all_users_event
 
 Custom search commands, and models or commands you add to `DELVE_SEARCH_COMMANDS`, are not covered and must apply the same rule themselves. The rule does not protect against database administrators, server logs or backups.
 
+## Field path rules
+The stock search commands check every field name before they build a query.
+
+- A name must be a stored field of the model, or a key inside a JSON field (for example `extracted_fields__status`). Lookups such as `__gt` or `__startswith` may follow.
+- Relation names are refused in every mode: the owner field and its id (`user`, `user_id`), reverse relations, and any path that follows one (`user__username`, `user__groups__name`). The owner is applied for you, so a search never needs to name it. Refusals start with a code in square brackets: `[relation]`, `[unknown_field]` or `[alias_shadows_field]`.
+- Names you create with `qs_annotate`, `qs_alias`, `qs_aggregate`, `qs_values` and `qs_group_by` cannot be the name of a real field or relation. Real fields are checked first; a name counts as an alias only when an earlier step in the same search defined it.
+- Query expressions use a fixed list of functions and options. Quoted text is always a value, never SQL.
+- `qs_select_related` keeps a compatibility path that follows only the owner join, and only for the caller's own rows. It does not let a search read fields of other records.
+- The shared read permission is the one deliberate exception to the owner rule, for events only. Writes after such a search act on the caller's own events.
+- `qs_update` may not change `user` or `id` unless the caller is a superuser. A superuser may assign a new owner; the rows selected are still the caller's own.
+
 ## Reporting a Security Problem
 Report problems privately, not in a public issue. The McIndi organization security policy applies: use GitHub private vulnerability reporting for this repository, or email security@mcindi.com.
 
