@@ -46,9 +46,9 @@ def run_query(id, **kwargs):
     try:
         query = Query.objects.get(pk=id)
     except (Query.DoesNotExist, django.core.exceptions.ValidationError):
-        try:
-            query = Query.objects.get(name=id)
-        except Query.DoesNotExist:
+        # A name can be reused; the most recently changed query wins.
+        query = Query.objects.filter(name=id).order_by("-modified").first()
+        if query is None:
             query = Query(text=id)
     class fake_request:
         user = query.user
