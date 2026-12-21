@@ -301,8 +301,8 @@ A saved query runs as the user who owns it and sees only that user's events.
       Name: "High Error Rate Alert"
       Func: "events.util.run_query"
       Hook: None
-      Args: 'High Error Rate Alert'  # The saved query's name or id (a Python literal, not JSON)
-      Keyword arguments: owner='alice'  # Required: the saved query owner's username or user id
+      Args: 'name:High Error Rate Alert'  # 'name:<saved query name>' or 'id:<query uuid>' (a Python literal, not JSON)
+      Keyword arguments: owner='username:alice'  # Required: 'username:<name>' or 'id:<user uuid>'
       Schedule Type: CRON
       Cron: */15 * * * *  # Runs every 15 minutes
       ```
@@ -311,7 +311,7 @@ A saved query runs as the user who owns it and sees only that user's events.
       - `Next Run`: When the schedule should start
       - `Cluster`: Leave as default
 
-The `owner` argument is required. Delve looks up one saved query that matches both the name (or id) and that owner. If none or more than one match, the task fails and nothing runs. A schedule without `owner` fails. The owner must be an active account. In Django Q2 the Args field holds Python literals such as `'name', 'more'`, and the Keyword arguments field holds `owner='alice'`; a JSON list is read as one list argument.
+The `owner` argument is required. Both the query and the owner use one explicit form, `name:` or `id:` for the query and `username:` or `id:` for the owner; Delve never guesses, so a user whose name looks like an id, or a query whose name looks like an id, is not confused with an id. Delve looks up one saved query that matches both the query and that owner. If none or more than one match, the task fails and nothing runs. A schedule without `owner` fails. The owner must be an active account. In Django Q2 the Args field holds Python literals such as `'name', 'more'`, and the Keyword arguments field holds `owner='username:alice'`; a JSON list is read as one list argument.
 
 Note: For Windows installations using the Delve service, make sure the service is running to process scheduled tasks (ie. make sure a `qcluster` command is included DELVE_SERVICE_COMMANDS). You can check the service status in Windows Services (services.msc).
 

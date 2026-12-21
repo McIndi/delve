@@ -62,7 +62,7 @@ class QueryTemplateSandboxTests(APITestCase):
             text=f'echo "{self.ESCAPES[0]}"',
         )
         with self.assertRaises(SecurityError):
-            run_query(query.id, owner=self.user.username)
+            run_query(f"id:{query.id}", owner=f"id:{self.user.pk}")
 
     def test_single_unsafe_attribute_does_not_expose_python_internals(self):
         results = Query(user=self.user, text='echo "{{ lipsum.__globals__ }}"').resolve(

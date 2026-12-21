@@ -185,10 +185,10 @@ class UnattendedSearchTests(OwnerRuleBase):
         return sorted(r.get("text", "") for r in rows if isinstance(r, dict))
 
     def test_saved_query_runs_as_its_owner_and_sees_only_owner_rows(self):
-        self.assertEqual(self.texts(run_query("a_saved", owner="userA")), [SECRET])
-        self.assertEqual(self.texts(run_query(str(self.query_a.pk), owner="userA")), [SECRET])
+        self.assertEqual(self.texts(run_query("name:a_saved", owner="username:userA")), [SECRET])
+        self.assertEqual(self.texts(run_query(f"id:{self.query_a.pk}", owner="username:userA")), [SECRET])
         Query.objects.create(name="b_saved", text="search index=t", user=self.b)
-        self.assertEqual(self.texts(run_query("b_saved", owner="userB")), ["B-OWN"])
+        self.assertEqual(self.texts(run_query("name:b_saved", owner="username:userB")), ["B-OWN"])
 
     def test_owner_is_required(self):
         with self.assertRaises(ValueError):
@@ -209,16 +209,16 @@ class UnattendedSearchTests(OwnerRuleBase):
         self.a.is_active = False
         self.a.save()
         with self.assertRaises(PermissionError):
-            run_query("a_saved", owner="userA")
+            run_query("name:a_saved", owner="username:userA")
 
     def test_unattended_query_cannot_use_request_without_permission(self):
         Query.objects.create(name="r", text="request GET http://127.0.0.1:9/", user=self.b)
-        rows = run_query("r", owner="userB")
+        rows = run_query("name:r", owner="username:userB")
         self.assertIn("exception", rows[0])
 
     def test_unattended_query_cannot_run_other_users_saved_query(self):
         Query.objects.create(name="wrap", text="run_query a_saved", user=self.b)
-        self.assertNotIn(SECRET, str(run_query("wrap", owner="userB")))
+        self.assertNotIn(SECRET, str(run_query("name:wrap", owner="username:userB")))
 
 
 class HardeningTests(OwnerRuleBase):
@@ -293,12 +293,12 @@ class HardeningTests(OwnerRuleBase):
         Query.objects.create(name="shared", text="search index=t", user=self.b)
         with self.assertRaises(ValueError):
             run_query("shared")
-        rows = run_query("shared", owner="userB")
+        rows = run_query("name:shared", owner="username:userB")
         self.assertEqual([r["text"] for r in rows], ["B-OWN"])
-        rows = run_query("shared", owner=str(self.a.pk))
+        rows = run_query("name:shared", owner=f"id:{self.a.pk}")
         self.assertEqual([r["text"] for r in rows], [SECRET])
         with self.assertRaises(ValueError):
-            run_query("shared", owner="nobody")
+            run_query("name:shared", owner="username:nobody")
 
     def test_limit_without_order_is_stable(self):
         for i in range(20):
