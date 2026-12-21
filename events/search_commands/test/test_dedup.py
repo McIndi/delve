@@ -90,7 +90,7 @@ class DedupTests(APITestCase):
         """
         query = Query(
             name="test",
-            text="search index=test | dedup index",
+            text="search index=test --order-by extracted_fields__foo | dedup index",
             user=self.user,
         )
         results = query.resolve(
