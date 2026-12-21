@@ -95,6 +95,73 @@ def scope_to_user(queryset, request: HttpRequest, mode: str = "write"):
     return guard_queryset(queryset.filter(user=request.user))
 
 
+import contextvars
+
+# The queryset a command is working on: (model, annotation names, shared?).
+_scope = contextvars.ContextVar("delve_path_scope", default=None)
+
+
+def set_path_scope(queryset):
+    """Remember what field paths may refer to while a command runs."""
+    if not isinstance(queryset, QuerySet):
+        return None
+    annotations = set(queryset.query.annotations) | set(getattr(queryset.query, "extra", {}) or {})
+    return _scope.set((queryset.model, annotations, isinstance(queryset, SharedReadQuerySet)))
+
+
+def reset_path_scope(token) -> None:
+    if token is not None:
+        _scope.reset(token)
+
+
+def validate_lookup_path(model, path, annotations=(), shared=False, extra_aliases=()):
+    """Allow only the model's own plain fields (and their JSON keys and
+    lookups) and, for a normal search, the owner's own plain fields.
+
+    A path that crosses a relation to any other model is refused before a
+    query is built, so it cannot compile into a join or a nested subquery.
+    """
+    parts = path.split("__")
+    first = parts[0]
+    if first in annotations or first in extra_aliases:
+        return path
+    if first == "pk":
+        return path
+    try:
+        field = model._meta.get_field(first)
+    except Exception:
+        raise ValueError(f"Unknown field: {first!r}")
+    if not getattr(field, "is_relation", False):
+        return path
+    owner = None
+    try:
+        owner = model._meta.get_field("user")
+    except Exception:
+        pass
+    if first == "user_id" or (first == "user" and len(parts) == 1 and not shared):
+        return path
+    if shared or field is not owner or not field.concrete:
+        raise PermissionError(f"Following the relation {first!r} is not allowed")
+    # The owner's own record: plain fields only, never the password hash.
+    related = field.related_model
+    try:
+        inner = related._meta.get_field(parts[1])
+    except Exception:
+        raise PermissionError(f"Following the relation {first!r} is not allowed")
+    if inner.is_relation or inner.name == "password":
+        raise PermissionError(f"Following the relation {first!r} is not allowed")
+    return path
+
+
+def check_current_path(path, extra_aliases=()):
+    """Validate ``path`` against the queryset the running command works on."""
+    scope = _scope.get()
+    if scope is None:
+        return path
+    model, annotations, shared = scope
+    return validate_lookup_path(model, path, annotations, shared, extra_aliases)
+
+
 def _check_joins(query, compiler, sql_text=None) -> None:
     """Refuse a compiled query that follows relations beyond the owner row.
 

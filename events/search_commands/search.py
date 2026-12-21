@@ -23,7 +23,7 @@ from django.http import HttpRequest
 
 from events.validators import MustBeFirst
 from events.util import resolve
-from .util import has_permission_for_model, scope_to_user, resolve_model
+from .util import has_permission_for_model, scope_to_user, resolve_model, validate_lookup_path, SharedReadQuerySet
 
 
 # from events.models import Event
@@ -66,6 +66,7 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
     log = logging.getLogger(__name__)
     search_filters = []
     search_excludes = []
+    term_keys = []
     if args.terms:
         for kv_pair in args.terms:
             log.info(f"Received kv_pair: {kv_pair}")
@@ -73,6 +74,7 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
             negated = key.startswith("!")
             key = ("!" if negated else "") + validate_field_path(key.lstrip("!"))
             value = cast(value)
+            term_keys.append(key.lstrip("!"))
             if key.startswith("!"):
                 key = key.lstrip("!")
                 search_excludes.append(Q(**{key: value}))
@@ -91,6 +93,14 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
         ret = model.objects.all()
     # Only the signed-in user's own rows are ever searched.
     ret = scope_to_user(ret, request, mode="read")
+    # Check every field path before any query is built: only the model's own
+    # plain fields (and, in a normal search, the owner's plain fields).
+    shared = isinstance(ret, SharedReadQuerySet)
+    to_check = [k for k in term_keys]
+    to_check += [o.lstrip("-") for o in (args.order_by or []) if o.strip()]
+    to_check += list(args.latest_by or [])
+    for path in to_check:
+        validate_lookup_path(model, validate_field_path(path.strip()), (), shared)
 
     for search_filter in search_filters:
         ret = ret.filter(search_filter)

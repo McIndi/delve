@@ -22,6 +22,8 @@ from .util import (
     has_permission_for_model,
     scope_to_user,
     resolve_model,
+    validate_lookup_path,
+    SharedReadQuerySet,
 )
 
 parser = argparse.ArgumentParser(
@@ -115,6 +117,7 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
 
     search_filters = []
     search_excludes = []
+    term_keys = []
     if args.terms:
         for kv_pair in args.terms:
             log.info(f"Received kv_pair: {kv_pair}")
@@ -122,6 +125,7 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
             negated = key.startswith("!")
             key = ("!" if negated else "") + validate_field_path(key.lstrip("!"))
             value = cast(value)
+            term_keys.append(key.lstrip("!"))
             if key.startswith("!"):
                 key = key.lstrip("!")
                 search_excludes.append(Q(**{key: value}))
@@ -133,6 +137,9 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
         raise PermissionError("Permission denied")
 
     ret = scope_to_user(model.objects.all(), request, mode="read")
+    shared = isinstance(ret, SharedReadQuerySet)
+    for path in term_keys + [o.lstrip("-") for o in (args.order_by or []) if o.strip()]:
+        validate_lookup_path(model, path.strip(), (), shared)
     for search_filter in search_filters:
         ret = ret.filter(search_filter)
     for search_exclude in search_excludes:

@@ -310,7 +310,7 @@ def parse_function_args(func_name, func_args):
             args.append(arg.strip())
     return args, kwargs
 
-def generate_keyword_args(parsed_expressions):
+def generate_keyword_args(parsed_expressions, check_paths=True):
     """
     Build Django expressions from parsed data using an allowlist.
 
@@ -323,6 +323,8 @@ def generate_keyword_args(parsed_expressions):
     """
     positional_args = []
     keyword_args = {}
+    paths = []  # every field path the expression uses, checked at the end
+    aliases = set()
     allowed_calls = set(SUPPORTED_FUNCTIONS) | set(AGGREGATION_FUNCTIONS)
     allowed_calls -= {"Func", "Value"}
 
@@ -368,7 +370,8 @@ def generate_keyword_args(parsed_expressions):
         if isinstance(expr, str):
             if expr in FIELD_CLASSES:
                 return FIELD_CLASSES[expr]()
-            return F(validate_field_path(expr))
+            paths.append(validate_field_path(expr))
+            return F(paths[-1])
         if expr is None or isinstance(expr, (bool, int, float)):
             return expr
         raise ValueError("Unsupported expression")
@@ -379,11 +382,14 @@ def generate_keyword_args(parsed_expressions):
         if name in PATH_FUNCTIONS:
             if kwargs or len(args) != 1 or not isinstance(args[0], str):
                 raise ValueError(f"{name} takes one field name")
-            return SUPPORTED_FUNCTIONS[name](validate_field_path(str(args[0])))
+            paths.append(validate_field_path(str(args[0])))
+            return SUPPORTED_FUNCTIONS[name](paths[-1])
         if name == "Q":
             if args:
                 raise ValueError("Q takes keyword lookups only")
-            return Q(**{validate_field_path(k): literal(v) for k, v in kwargs.items()})
+            for k in kwargs:
+                paths.append(validate_field_path(k))
+            return Q(**{k: literal(v) for k, v in kwargs.items()})
         converted_args = [as_expression(a, name, i) for i, a in enumerate(args)]
         converted_kwargs = {}
         for key, value in kwargs.items():
@@ -410,8 +416,10 @@ def generate_keyword_args(parsed_expressions):
             for key, value in expr.items():
                 if isinstance(value, tuple):
                     keyword_args[validate_alias(key)] = as_expression(value)
+                    aliases.add(key)
                     continue
                 path = validate_field_path(key)
+                paths.append(path)
                 if False:
                     pass
                 else:
@@ -420,12 +428,18 @@ def generate_keyword_args(parsed_expressions):
             # A bare name is a field to select, group or order by.
             text = str(expr)
             sign = "-" if text.startswith("-") else ""
-            positional_args.append(sign + validate_field_path(text[len(sign):]))
+            paths.append(validate_field_path(text[len(sign):]))
+            positional_args.append(sign + paths[-1])
         elif (isinstance(expr, tuple) and expr[0] == 'UnaryOp'
                 and isinstance(expr[1], str) and isinstance(expr[2], ast.USub)):
-            positional_args.append("-" + validate_field_path(str(expr[1])))
+            paths.append(validate_field_path(str(expr[1])))
+            positional_args.append("-" + paths[-1])
         else:
             positional_args.append(as_expression(expr))
+    if check_paths:
+        from events.search_commands.util import check_current_path
+        for path in paths:
+            check_current_path(path, aliases)
     return positional_args, keyword_args
 
 
@@ -436,4 +450,7 @@ def validate_field_names(names):
         if not isinstance(name, str):
             raise ValueError("Field names must be plain names")
         out.append(validate_field_path(str(name)))
+    from events.search_commands.util import check_current_path
+    for path in out:
+        check_current_path(path)
     return out

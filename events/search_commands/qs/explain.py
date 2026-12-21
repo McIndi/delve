@@ -54,6 +54,6 @@ def explain(request: HttpRequest, events: QuerySet, argv: List[str], environment
     log.debug(f"Received {args=}")
     parsed_options = parse_field_expressions(args.options)
     log.debug(f"Parsed options: {parsed_options}")
-    positional_args, keyword_args = generate_keyword_args(parsed_options)
+    positional_args, keyword_args = generate_keyword_args(parsed_options, check_paths=False)
     log.debug(f"Generated positional_args: {positional_args}, keyword_args: {keyword_args}")
     return events.explain(format=args.format, **keyword_args)

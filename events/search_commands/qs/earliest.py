@@ -47,4 +47,5 @@ def earliest(request: HttpRequest, events: QuerySet, argv: List[str], environmen
         )
     
     log.debug(f"Received {args=}")
-    return events.earliest(args.field)
+    from events.search_commands.util import check_current_path
+    return events.earliest(check_current_path(args.field))
