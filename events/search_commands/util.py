@@ -33,8 +33,27 @@ def has_permission_for_model(permission_string: str, model: models.Model, reques
     return True
 
 
-def scope_to_user(queryset, request: HttpRequest):
+SEARCH_ALL_EVENTS_PERMISSION = "search_all_users_events"
+
+
+def can_search_all_users_events(user) -> bool:
+    """True only if the permission was granted to this user or one of their
+    groups. Superusers get no shortcut: it must be granted on purpose."""
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
+        return False
+    return Permission.objects.filter(
+        models.Q(user=user) | models.Q(group__user=user),
+        content_type__app_label="events",
+        codename=SEARCH_ALL_EVENTS_PERMISSION,
+    ).exists()
+
+
+def scope_to_user(queryset, request: HttpRequest, mode: str = "write"):
     """Limit a queryset to rows owned by the signed-in user.
+
+    ``mode="write"`` (the default) always means own rows only. ``mode="read"``
+    lets a holder of the ``search_all_users_events`` permission read all
+    events; the result refuses delete and update, and follows no relations.
 
     Fails closed: a model with no ``user`` relation to the user model is
     refused rather than returned whole.
@@ -57,13 +76,26 @@ def scope_to_user(queryset, request: HttpRequest):
         raise PermissionError(
             f"{model._meta.label} cannot be searched: it has no per-user ownership"
         )
+    already_shared = isinstance(queryset, SharedReadQuerySet)
+    if mode == "read" and (
+        already_shared
+        or (model._meta.label == "events.Event" and can_search_all_users_events(request.user))
+    ):
+        return guard_queryset(queryset, shared=True)
+    if already_shared:
+        # Writes and related reads go back to the caller's own rows.
+        if queryset.query.is_sliced:
+            raise PermissionError(
+                "A limited search of all users' events cannot be written to"
+            )
+        queryset = guard_queryset(queryset, shared=False, force=True)
     if queryset.query.is_sliced:
         # Already scoped by search before it was sliced; Django cannot filter a slice.
         return guard_queryset(queryset)
     return guard_queryset(queryset.filter(user=request.user))
 
 
-def _check_joins(query, compiler) -> None:
+def _check_joins(query, compiler, sql_text=None) -> None:
     """Refuse a compiled query that follows relations beyond the owner row.
 
     A path such as ``user__groups__user`` would reach rows that belong to
@@ -78,11 +110,17 @@ def _check_joins(query, compiler) -> None:
     except Exception:
         owner_field = None
     base_alias = query.get_initial_alias() if query.alias_map else None
+    shared = isinstance(query, SharedReadQuery)
     for alias, join in query.alias_map.items():
         if getattr(join, "join_type", None) is None:  # the base table
             continue
+        if sql_text is not None:
+            quoted = compiler.connection.ops.quote_name(getattr(join, "table_name", ""))
+            if f"JOIN {quoted}" not in sql_text:
+                continue  # trimmed: the statement does not contain this join
         if (
-            owner_field is not None
+            not shared
+            and owner_field is not None
             and getattr(join, "join_field", None) is owner_field
             and getattr(join, "parent_alias", None) == base_alias
         ):
@@ -101,11 +139,18 @@ class OwnerQuery(sql.Query):
 
         def as_sql(*args, **kwargs):
             result = original(*args, **kwargs)
-            _check_joins(compiler.query, compiler)
+            text = None
+            if isinstance(result, tuple) and result and isinstance(result[0], str):
+                text = result[0]
+            _check_joins(compiler.query, compiler, text)
             return result
 
         compiler.as_sql = as_sql
         return compiler
+
+
+class SharedReadQuery(OwnerQuery):
+    """All users' events, read only: no joins at all, not even to the owner."""
 
 
 class OwnerQuerySet(QuerySet):
@@ -123,10 +168,39 @@ class OwnerQuerySet(QuerySet):
         return super().update(**kwargs)
 
 
-def guard_queryset(queryset):
-    """Return the queryset with the owner join check built in."""
+class SharedReadQuerySet(OwnerQuerySet):
+    """A search of all users' events. It can be read and filtered, never
+    written: later commands that write must go back to the caller's own rows."""
+
+    def delete(self):
+        raise PermissionError("A search of all users' events is read only")
+
+    def update(self, **kwargs):
+        raise PermissionError("A search of all users' events is read only")
+
+    def _raw_delete(self, using):
+        raise PermissionError("A search of all users' events is read only")
+
+    def bulk_update(self, *args, **kwargs):
+        raise PermissionError("A search of all users' events is read only")
+
+
+def guard_queryset(queryset, shared=False, force=False):
+    """Return the queryset with the owner join check built in.
+
+    ``shared`` builds the read-only all-users form. ``force`` rebuilds a
+    shared queryset as an ordinary owner-checked one.
+    """
     query = queryset.query
-    if isinstance(query, OwnerQuery) and isinstance(queryset, OwnerQuerySet):
+    if shared:
+        if isinstance(query, SharedReadQuery) and isinstance(queryset, SharedReadQuerySet):
+            return queryset
+        guarded = query.clone()
+        guarded.__class__ = SharedReadQuery
+        return SharedReadQuerySet(model=queryset.model, query=guarded, using=queryset._db)
+    if isinstance(query, OwnerQuery) and isinstance(queryset, OwnerQuerySet) and not (
+        force or isinstance(queryset, SharedReadQuerySet)
+    ):
         return queryset
     guarded = query.clone()
     guarded.__class__ = OwnerQuery

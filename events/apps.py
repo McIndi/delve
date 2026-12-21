@@ -20,9 +20,11 @@ class EventsConfig(AppConfig):
 
 
 def create_request_permission(sender, **kwargs):
-    """Create the permission that gates the request search command.
+    """Create the permissions that an admin grants on purpose.
 
-    It is granted to no default group. Admins assign it on purpose.
+    ``use_request_command`` gates the request search command.
+    ``search_all_users_events`` lets a user search and read events of all
+    users (read only). Neither is granted to any group or user.
     """
     from django.contrib.auth.models import Permission
     from django.contrib.contenttypes.models import ContentType
@@ -34,8 +36,12 @@ def create_request_permission(sender, **kwargs):
     except LookupError:
         return
     content_type = ContentType.objects.db_manager(using).get_for_model(event)
-    Permission.objects.using(using).get_or_create(
-        content_type=content_type,
-        codename="use_request_command",
-        defaults={"name": "Can use the request search command"},
-    )
+    for codename, name in (
+        ("use_request_command", "Can use the request search command"),
+        ("search_all_users_events", "Can search and read the events of all users"),
+    ):
+        Permission.objects.using(using).get_or_create(
+            content_type=content_type,
+            codename=codename,
+            defaults={"name": name},
+        )

@@ -40,6 +40,8 @@ DELVE_SSL_MODULE = 'builtin'
 ## Access Model
 Each signed-in user sees and changes only their own events, saved queries, local and global contexts, and uploaded files. This is enforced by the stock search commands (`search`, `join`, `run_query`, `qs_delete`, `qs_update`, `qs_select_related`) on models that have a `user` owner field, by the REST API, and by the Django admin for staff who are not superusers. Superusers can see all rows in the Django admin. Sharing between users is not supported.
 
+One exception, granted on purpose: the permission `events.search_all_users_events` lets a user search and read the events of all users (read only, events only). No group or user has it by default, and superusers must be granted it like anyone else. It does not allow changes or deletes of other users' events, or access to their saved queries, contexts or files. See User and Group Management.
+
 Custom search commands, and models or commands you add to `DELVE_SEARCH_COMMANDS`, are not covered and must apply the same rule themselves. The rule does not protect against database administrators, server logs or backups.
 
 ## Reporting a Security Problem

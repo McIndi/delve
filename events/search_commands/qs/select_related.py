@@ -47,7 +47,7 @@ def select_related(request: HttpRequest, events: QuerySet, argv: List[str], envi
             f"select_related can only operate on QuerySets like "
             "the output of the search command"
         )
-    events = scope_to_user(events, request)
+    events = scope_to_user(events, request, mode="read")
     event_model = events.query.model
     log.debug(f"{event_model=}")
     

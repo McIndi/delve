@@ -90,7 +90,7 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
     else:
         ret = model.objects.all()
     # Only the signed-in user's own rows are ever searched.
-    ret = scope_to_user(ret, request)
+    ret = scope_to_user(ret, request, mode="read")
 
     for search_filter in search_filters:
         ret = ret.filter(search_filter)

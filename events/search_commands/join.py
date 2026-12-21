@@ -132,7 +132,7 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
     if not has_permission_for_model('view', model, request):
         raise PermissionError("Permission denied")
 
-    ret = scope_to_user(model.objects.all(), request)
+    ret = scope_to_user(model.objects.all(), request, mode="read")
     for search_filter in search_filters:
         ret = ret.filter(search_filter)
     for search_exclude in search_excludes:
