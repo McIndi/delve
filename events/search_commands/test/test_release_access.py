@@ -377,3 +377,31 @@ class RelatedRecordsBeforeExecutionTests(OwnerRuleBase):
         ):
             rows = self.run_b(text)
             self.assertIn("exception", rows[0], text)
+
+
+class LocalContextCreateTests(OwnerRuleBase):
+    def post(self, client, name, context=None):
+        client.raise_request_exception = False
+        return client.post("/api/locals/", {"name": name, "context": context or {"z": 1}}, format="json")
+
+    def test_name_used_by_another_user_does_not_block_create(self):
+        r = self.post(self.cb, "ctx")  # userA already has a context named "ctx"
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(LocalContext.objects.filter(name="ctx").count(), 2)
+        self.local_a.refresh_from_db()
+        self.assertEqual(self.local_a.context, {"k": SECRET})
+
+    def test_name_shared_by_two_other_users_is_not_a_server_error(self):
+        c = get_user_model().objects.create_user("userC", password="pw")
+        LocalContext.objects.create(name="dup", user=self.a, context={})
+        LocalContext.objects.create(name="dup", user=c, context={})
+        r = self.post(self.cb, "dup")
+        self.assertEqual(r.status_code, 201, r.content)
+
+    def test_own_name_updates_the_existing_context(self):
+        own = LocalContext.objects.create(name="mine", user=self.b, context={"a": 1})
+        r = self.post(self.cb, "mine", {"a": 2})
+        self.assertIn(r.status_code, (200, 201), r.content)
+        own.refresh_from_db()
+        self.assertEqual(own.context, {"a": 2})
+        self.assertEqual(LocalContext.objects.filter(user=self.b, name="mine").count(), 1)
