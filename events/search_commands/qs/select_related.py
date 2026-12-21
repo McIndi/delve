@@ -11,7 +11,7 @@ from django.db.models.query import QuerySet
 from django.http import HttpRequest
 
 from events.search_commands.decorators import search_command
-from events.search_commands.util import has_permission_for_model
+from events.search_commands.util import has_permission_for_model, scope_to_user
 
 select_related_parser = argparse.ArgumentParser(
     prog="select_related",
@@ -47,6 +47,7 @@ def select_related(request: HttpRequest, events: QuerySet, argv: List[str], envi
             f"select_related can only operate on QuerySets like "
             "the output of the search command"
         )
+    events = scope_to_user(events, request)
     event_model = events.query.model
     log.debug(f"{event_model=}")
     

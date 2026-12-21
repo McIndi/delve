@@ -23,7 +23,7 @@ from django.http import HttpRequest
 
 from events.validators import MustBeFirst
 from events.util import resolve
-from .util import has_permission_for_model
+from .util import has_permission_for_model, scope_to_user, resolve_model
 
 
 # from events.models import Event
@@ -76,7 +76,7 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
             else:
                 search_filters.append(Q(**{key: value}))
     # search_filters["user"] = request.user.id
-    model = import_string(args.model)
+    model = resolve_model(args.model)
 
     # Now check that the current user has view permission for the model
     if not has_permission_for_model('view', model, request):
@@ -86,6 +86,8 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
         ret = model.objects.using(args.using)
     else:
         ret = model.objects.all()
+    # Only the signed-in user's own rows are ever searched.
+    ret = scope_to_user(ret, request)
 
     for search_filter in search_filters:
         ret = ret.filter(search_filter)

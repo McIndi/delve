@@ -19,6 +19,8 @@ from .decorators import search_command
 from .util import (
     cast,
     has_permission_for_model,
+    scope_to_user,
+    resolve_model,
 )
 
 parser = argparse.ArgumentParser(
@@ -122,12 +124,12 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
                 search_excludes.append(Q(**{key: value}))
             else:
                 search_filters.append(Q(**{key: value}))
-    model = import_string(args.model)
+    model = resolve_model(args.model)
 
     if not has_permission_for_model('view', model, request):
         raise PermissionError("Permission denied")
 
-    ret = model.objects
+    ret = scope_to_user(model.objects.all(), request)
     for search_filter in search_filters:
         ret = ret.filter(search_filter)
     for search_exclude in search_excludes:

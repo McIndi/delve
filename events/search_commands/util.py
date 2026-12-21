@@ -32,6 +32,45 @@ def has_permission_for_model(permission_string: str, model: models.Model, reques
     return True
 
 
+def scope_to_user(queryset, request: HttpRequest):
+    """Limit a queryset to rows owned by the signed-in user.
+
+    Fails closed: a model with no ``user`` relation to the user model is
+    refused rather than returned whole.
+    """
+    model = queryset.model
+    if not getattr(request.user, "is_authenticated", False):
+        raise PermissionError("Permission denied")
+    try:
+        field = model._meta.get_field("user")
+    except Exception:
+        field = None
+    user_model = request.user.__class__
+    if (
+        field is None
+        or not getattr(field, "concrete", False)
+        or not (field.many_to_one or field.one_to_one)
+        or field.related_model is None
+        or not issubclass(user_model, field.related_model)
+    ):
+        raise PermissionError(
+            f"{model._meta.label} cannot be searched: it has no per-user ownership"
+        )
+    if queryset.query.is_sliced:
+        # Already scoped by search before it was sliced; Django cannot filter a slice.
+        return queryset
+    return queryset.filter(user=request.user)
+
+
+def resolve_model(path: str):
+    """Import a model class from a dotted path, refusing anything else."""
+    from django.utils.module_loading import import_string
+    model = import_string(path)
+    if not (inspect.isclass(model) and issubclass(model, models.Model)):
+        raise ValueError(f"{path} is not a model")
+    return model
+
+
 # def cast(value):
 #     if value.isdigit():
 #         return int(value)

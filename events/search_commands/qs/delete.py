@@ -10,7 +10,7 @@ from django.db.models.query import QuerySet
 from django.http import HttpRequest
 
 from events.search_commands.decorators import search_command
-from events.search_commands.util import has_permission_for_model
+from events.search_commands.util import has_permission_for_model, scope_to_user
 
 delete_parser = argparse.ArgumentParser(
     prog="delete",
@@ -45,6 +45,7 @@ def delete(request: HttpRequest, events: QuerySet, argv: List[str], environment:
     model = events.query.model
     if not has_permission_for_model('delete', model, request):
         raise PermissionError("Permission denied")
+    events = scope_to_user(events, request)
 
 
     log.debug(f"Received {args=}")
