@@ -180,15 +180,9 @@ combination of forms, template tags, and Jinja2 templating makes it easy to
 build powerful interactive dashboards and control panels.
 
 ## send_email Command
-The `send_email` command allows you to send email notifications based on the
-result set. This command is configured using Django's SMTP settings and only
-sends an email when the result set contains at least one event. For example:
-
-```bash
-search --index default text__icontains="error" | send_email to="team@example.com" subject="Error Alert"
-```
-
-In this example, the `send_email` command sends an email to `team@example.com` with the subject "Error Alert" if the search command finds any errors.
+The `send_email` command is not registered in this release, so it cannot be
+used in a search. Use a processor-based alert (`DELVE_PROCESSOR_MAP`) to send
+email.
 
 ## make_events Command
 The `make_events` command allows you to generate events based on the current result set and index them into the Delve database. This command is useful for creating new events from existing data or external sources gathered with other search commands like `request`.

@@ -7,7 +7,7 @@ Delve is an open-source data workbench for ops teams, ad-hoc analysis and lightw
 
 - **Pull:** `request` calls HTTP APIs, `run_query` runs SQL against your databases, and `read_file` reads files.
 - **Reshape:** `eval`, `rex`, `chart`, `transpose` and the rest of Delve's 33 search commands.
-- **Push:** `send_email` mails the results, and scheduled searches run them on a timer.
+- **Push:** scheduled searches run on a timer, as the user who owns the saved query.
 
 Dashboards and alerts sit on top of the same searches. Delve runs locally for development and in Docker for production.
 

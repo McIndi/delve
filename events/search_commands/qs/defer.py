@@ -10,7 +10,7 @@ from django.db.models.query import QuerySet
 from django.http import HttpRequest
 
 from events.search_commands.decorators import search_command
-from ._util import parse_field_expressions
+from ._util import parse_field_expressions, validate_field_names
 
 defer_parser = argparse.ArgumentParser(
     prog="defer",
@@ -50,4 +50,4 @@ def defer(request: HttpRequest, events: QuerySet, argv: List[str], environment: 
     log.debug(f"Received {args=}")
     parsed_expressions = parse_field_expressions(args.field_expressions)
     log.debug(f"Parsed expressions: {parsed_expressions}")
-    return events.defer(*parsed_expressions)
+    return events.defer(*validate_field_names(parsed_expressions))

@@ -16,12 +16,12 @@ from django.contrib.auth.models import Permission
 
 from events.util import resolve
 from .decorators import search_command
+from .qs._util import validate_field_path
 from .util import (
     cast,
     has_permission_for_model,
     scope_to_user,
     resolve_model,
-    assert_owner_joins_only,
 )
 
 parser = argparse.ArgumentParser(
@@ -119,6 +119,8 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
         for kv_pair in args.terms:
             log.info(f"Received kv_pair: {kv_pair}")
             key, value = kv_pair.split("=", 1)
+            negated = key.startswith("!")
+            key = ("!" if negated else "") + validate_field_path(key.lstrip("!"))
             value = cast(value)
             if key.startswith("!"):
                 key = key.lstrip("!")
@@ -159,10 +161,10 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
 
     if args.order_by:
         order_by = [i.strip() for i in args.order_by if i.strip()]
+        order_by = [("-" if o.startswith("-") else "") + validate_field_path(o.lstrip("-")) for o in order_by]
         log.critical(f"FOUND ORDER_BY: {order_by}")
         ret = ret.order_by(*order_by)
 
-    assert_owner_joins_only(ret)
     left = events
     right = list(ret.values())
     left_field, right_field = args.fields.split(",")

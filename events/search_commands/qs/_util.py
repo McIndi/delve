@@ -4,6 +4,7 @@
 
 import logging
 import ast
+import re
 
 from django.db.models import F, Value, Q, Func, ExpressionWrapper
 from django.db.models.fields.json import KT
@@ -176,53 +177,94 @@ FIELD_CLASSES = {
     'DurationField': DurationField,
 }
 
-def evaluate_node(node):
-    """
-    Evaluate an AST node and return its corresponding value.
+class QuotedStr(str):
+    """A string written in quotes. A bare name is a plain ``str``."""
 
-    Args:
-        node: The AST node to evaluate.
 
-    Returns:
-        The evaluated value of the node.
+MAX_DEPTH = 12
+MAX_NODES = 200
+_IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+_PATH_SEGMENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+# Options a function may take. SQL fragments (template, function, arg_joiner)
+# and private options are never accepted.
+ALLOWED_OPTIONS = {"output_field", "default", "distinct", "filter", "tzinfo"}
+# Positional arguments that are fixed words, not expressions.
+KEYWORD_ARGS = {
+    "Trunc": {1: {"year", "quarter", "month", "week", "day", "hour", "minute", "second", "date", "time"}},
+    "Extract": {1: {"year", "quarter", "month", "week", "day", "hour", "minute", "second",
+                    "week_day", "iso_week_day", "iso_year"}},
+}
+# Calls whose string arguments are field paths rather than text values.
+PATH_FUNCTIONS = {"F", "KT"}
+
+
+def validate_field_path(path):
+    """Return ``path`` if it is plain field names joined by double underscores."""
+    if not isinstance(path, str) or not path or len(path) > 200:
+        raise ValueError("Invalid field name")
+    parts = path.split("__")
+    if len(parts) > 8 or not all(_PATH_SEGMENT.match(part) for part in parts):
+        raise ValueError(f"Invalid field name: {path!r}")
+    return path
+
+
+def validate_alias(name):
+    if not isinstance(name, str) or not _IDENT.match(name) or "__" in name:
+        raise ValueError(f"Invalid name: {name!r}")
+    return name
+
+
+def evaluate_node(node, _state=None, _depth=0):
     """
+    Turn an AST node into plain data: names, constants, calls and operators.
+
+    Only a small set of node types is accepted. Anything else is refused.
+    """
+    if _state is None:
+        _state = {"nodes": 0}
+    _state["nodes"] += 1
+    if _depth > MAX_DEPTH or _state["nodes"] > MAX_NODES:
+        raise ValueError("Expression is too complex")
+    ev = lambda n: evaluate_node(n, _state, _depth + 1)
     if isinstance(node, list):
-        logging.debug(f"Evaluating list of nodes: {[repr(n) for n in node]}")
-        return [evaluate_node(n) for n in node]
-    logging.debug(f"Evaluating node: {repr(node)}")
+        return [ev(n) for n in node]
     if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name):
+            raise ValueError("Only plain function names can be called")
         func_name = node.func.id
-        args = [evaluate_node(arg) for arg in node.args]
-        kwargs = {kw.arg: evaluate_node(kw.value) for kw in node.keywords}
-        logging.debug(f"Function call: {func_name} with args: {args} and kwargs: {kwargs}")
+        args = [ev(arg) for arg in node.args]
+        kwargs = {}
+        for kw in node.keywords:
+            if kw.arg is None:
+                raise ValueError("Unpacking arguments is not supported")
+            kwargs[kw.arg] = ev(kw.value)
         return func_name, args, kwargs
     elif isinstance(node, ast.Assign):
-        target = node.targets[0].id
-        value = evaluate_node(node.value)
-        return {target: value}
+        if len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
+            raise ValueError("Unsupported assignment")
+        return {node.targets[0].id: ev(node.value)}
     elif isinstance(node, ast.Expr):
-        return evaluate_node(node.value)
+        return ev(node.value)
     elif isinstance(node, ast.Constant):
-        logging.debug(f"Constant value: {node.value}")
-        return node.value
+        value = node.value
+        if isinstance(value, str):
+            return QuotedStr(value)
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        raise ValueError(f"Unsupported constant: {type(value).__name__}")
     elif isinstance(node, ast.Name):
-        logging.debug(f"Name identifier: {node.id}")
         return node.id
     elif isinstance(node, ast.Attribute):
-        attr = f"{evaluate_node(node.value)}__{node.attr}"
-        logging.debug(f"Attribute: {attr}")
-        return attr
+        inner = ev(node.value)
+        if not isinstance(inner, str) or isinstance(inner, QuotedStr):
+            raise ValueError("Unsupported attribute access")
+        return f"{inner}__{node.attr}"
     elif isinstance(node, ast.BinOp):
-        left = evaluate_node(node.left)
-        right = evaluate_node(node.right)
-        op = node.op
-        return ('BinOp', left, op, right)
+        return ('BinOp', ev(node.left), node.op, ev(node.right))
     elif isinstance(node, ast.UnaryOp):
-        operand = evaluate_node(node.operand)
-        op = node.op
-        return ('UnaryOp', operand, op)
+        return ('UnaryOp', ev(node.operand), node.op)
     else:
-        raise ValueError(f"Unsupported AST node type: {type(node)}")
+        raise ValueError(f"Unsupported AST node type: {type(node).__name__}")
 
 def parse_field_expressions(field_expressions):
     """
@@ -270,95 +312,128 @@ def parse_function_args(func_name, func_args):
 
 def generate_keyword_args(parsed_expressions):
     """
-    Generate positional and keyword arguments from parsed expressions.
+    Build Django expressions from parsed data using an allowlist.
 
-    Args:
-        parsed_expressions: List of parsed expressions.
+    Functions come from SUPPORTED_FUNCTIONS and AGGREGATION_FUNCTIONS only.
+    Options come from ALLOWED_OPTIONS. Names must be plain field names. Quoted
+    text is always passed as a value, never as SQL.
 
     Returns:
         Tuple of positional arguments and keyword arguments.
     """
-    log = logging.getLogger(__name__)
-    keyword_args = {}
     positional_args = []
+    keyword_args = {}
+    allowed_calls = set(SUPPORTED_FUNCTIONS) | set(AGGREGATION_FUNCTIONS)
+    allowed_calls -= {"Func", "Value"}
 
-    def convert_to_django_expression(expr):
-        log.debug(f"Converting to Django expression: {expr}")
-        if isinstance(expr, tuple) and expr[0] == 'BinOp':
+    def literal(value):
+        """A value from the user: text stays text."""
+        if isinstance(value, QuotedStr):
+            return str(value)
+        if isinstance(value, str):
+            return cast(value.strip())
+        return value
+
+    def as_expression(expr, func=None, index=None):
+        if isinstance(expr, tuple) and expr and expr[0] == 'BinOp':
             _, left, op, right = expr
-            left_expr = convert_to_django_expression(left)
-            right_expr = convert_to_django_expression(right)
-            if isinstance(op, ast.Add):
-                return left_expr + right_expr
-            elif isinstance(op, ast.Sub):
-                return left_expr - right_expr
-            elif isinstance(op, ast.Mult):
-                return left_expr * right_expr
-            elif isinstance(op, ast.Div):
-                return left_expr / right_expr
-            elif isinstance(op, ast.Mod):
-                return left_expr % right_expr
-            elif isinstance(op, ast.Pow):
-                return left_expr ** right_expr
-            elif isinstance(op, ast.BitOr):
-                return left_expr | right_expr
-            elif isinstance(op, ast.BitAnd):
-                return left_expr & right_expr
-            elif isinstance(op, ast.BitXor):
-                return left_expr & right_expr
-            else:
-                raise ValueError(f"Unsupported binary operator: {type(op)}")
-        elif isinstance(expr, tuple) and expr[0] == 'UnaryOp':
+            l, r = as_expression(left), as_expression(right)
+            ops = {
+                ast.Add: lambda: l + r, ast.Sub: lambda: l - r,
+                ast.Mult: lambda: l * r, ast.Div: lambda: l / r,
+                ast.Mod: lambda: l % r, ast.Pow: lambda: l ** r,
+                ast.BitOr: lambda: l | r, ast.BitAnd: lambda: l & r,
+                ast.BitXor: lambda: l ^ r,
+            }
+            if type(op) not in ops:
+                raise ValueError(f"Unsupported binary operator: {type(op).__name__}")
+            return ops[type(op)]()
+        if isinstance(expr, tuple) and expr and expr[0] == 'UnaryOp':
             _, operand, op = expr
-            operand_expr = convert_to_django_expression(operand)
+            inner = as_expression(operand)
             if isinstance(op, ast.USub):
-                return -operand_expr
-            elif isinstance(op, ast.Invert):
-                return ~operand_expr
-            else:
-                raise ValueError(f"Unsupported unary operator: {type(op)}")
-        elif isinstance(expr, tuple):
-            func_name, args, kwargs = expr
-            log.debug(f"Function name: {func_name}, args: {args}, kwargs: {kwargs}")
-            args = [convert_to_django_expression(arg) for arg in args]
-            kwargs = {key: convert_to_django_expression(value) for key, value in kwargs.items()}
-            func_class = SUPPORTED_FUNCTIONS.get(func_name)
-            if func_class:
-                log.debug(f"Using Django function: {func_name}")
-                return func_class(*args, **kwargs)
-            elif func_name in AGGREGATION_FUNCTIONS:
-                func_class = AGGREGATION_FUNCTIONS[func_name]
-                log.debug(f"Using aggregation function: {func_name}")
-                return func_class(*args, **kwargs)
-            else:
-                log.error(f"Function {func_name} is not supported")
-                raise ValueError(f"Function {func_name} is not supported")
-        elif isinstance(expr, str):
-            log.debug(f"Processing string expression: {expr}")
-            # if expr.startswith('F(') and expr.endswith(')'):
-            #     log.debug(f"Detected F expression: {expr}")
-            #     return F(expr[2:-1].strip())
-            # elif expr.startswith('Value(') and expr.endswith(')'):
-            #     log.debug(f"Detected Value expression: {expr}")
-            #     return Value(cast(expr[6:-1].strip()))
+                return -inner
+            if isinstance(op, ast.Invert):
+                return ~inner
+            raise ValueError(f"Unsupported unary operator: {type(op).__name__}")
+        if isinstance(expr, tuple):
+            return call(*expr)
+        if isinstance(expr, QuotedStr):
+            words = KEYWORD_ARGS.get(func, {}).get(index)
+            if words is not None:
+                if str(expr) not in words:
+                    raise ValueError(f"Unsupported option {str(expr)!r} for {func}")
+                return str(expr)
+            return Value(str(expr))
+        if isinstance(expr, str):
             if expr in FIELD_CLASSES:
-                log.debug(f"Detected field class: {expr}")
                 return FIELD_CLASSES[expr]()
-            else:
-                log.debug(f"Casting expression: {expr}")
-                return cast(expr.strip())
-        elif isinstance(expr, dict):
-            log.debug(f"Processing dictionary expression: {expr}")
-            return {key: convert_to_django_expression(value) for key, value in expr.items()}
-        else:
-            log.debug(f"Returning expression as is: {expr}")
+            return F(validate_field_path(expr))
+        if expr is None or isinstance(expr, (bool, int, float)):
             return expr
+        raise ValueError("Unsupported expression")
+
+    def call(name, args, kwargs):
+        if name not in allowed_calls and name not in {"F"}:
+            raise ValueError(f"Function {name} is not supported")
+        if name in PATH_FUNCTIONS:
+            if kwargs or len(args) != 1 or not isinstance(args[0], str):
+                raise ValueError(f"{name} takes one field name")
+            return SUPPORTED_FUNCTIONS[name](validate_field_path(str(args[0])))
+        if name == "Q":
+            if args:
+                raise ValueError("Q takes keyword lookups only")
+            return Q(**{validate_field_path(k): literal(v) for k, v in kwargs.items()})
+        converted_args = [as_expression(a, name, i) for i, a in enumerate(args)]
+        converted_kwargs = {}
+        for key, value in kwargs.items():
+            if name == "JSONObject":
+                converted_kwargs[validate_alias(key)] = as_expression(value)
+            elif key in ALLOWED_OPTIONS:
+                if key == "tzinfo":
+                    converted_kwargs[key] = literal(value)
+                elif key in ("distinct",):
+                    if not isinstance(value, bool):
+                        raise ValueError("distinct must be True or False")
+                    converted_kwargs[key] = value
+                elif key == "default":
+                    converted_kwargs[key] = as_expression(value)
+                else:
+                    converted_kwargs[key] = as_expression(value)
+            else:
+                raise ValueError(f"Option {key!r} is not supported")
+        func_class = SUPPORTED_FUNCTIONS.get(name) or AGGREGATION_FUNCTIONS.get(name)
+        return func_class(*converted_args, **converted_kwargs)
 
     for expr in parsed_expressions:
         if isinstance(expr, dict):
-            keyword_args.update(convert_to_django_expression(expr))
+            for key, value in expr.items():
+                if isinstance(value, tuple):
+                    keyword_args[validate_alias(key)] = as_expression(value)
+                    continue
+                path = validate_field_path(key)
+                if False:
+                    pass
+                else:
+                    keyword_args[path] = literal(value)
+        elif isinstance(expr, str):
+            # A bare name is a field to select, group or order by.
+            text = str(expr)
+            sign = "-" if text.startswith("-") else ""
+            positional_args.append(sign + validate_field_path(text[len(sign):]))
+        elif (isinstance(expr, tuple) and expr[0] == 'UnaryOp'
+                and isinstance(expr[1], str) and isinstance(expr[2], ast.USub)):
+            positional_args.append("-" + validate_field_path(str(expr[1])))
         else:
-            positional_args.append(convert_to_django_expression(expr))
-
-    log.debug(f"Generated positional_args: {positional_args}, keyword_args: {keyword_args}")
+            positional_args.append(as_expression(expr))
     return positional_args, keyword_args
+
+
+def validate_field_names(names):
+    """Return a list of plain field paths, refusing anything else."""
+    out = []
+    for name in names:
+        if not isinstance(name, str):
+            raise ValueError("Field names must be plain names")
+        out.append(validate_field_path(str(name)))
+    return out

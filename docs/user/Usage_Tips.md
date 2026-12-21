@@ -20,7 +20,7 @@
 
 - **Custom Search Commands**: Create custom search commands to extend Delve's functionality and tailor it to your specific needs.
 - **Custom Dashboards**: Design custom dashboards to visualize your data in a meaningful way. Use charts, tables, and other visualizations to present your data effectively.
-- **Custom Alerts**: Set up custom alerts to notify you of important events or issues. Use the `send_email` command or custom processors to send notifications based on specific criteria.
+- **Custom Alerts**: Set up custom alerts to notify you of important events or issues. Use custom processors to send notifications based on specific criteria.
 
 ## Security Tips
 

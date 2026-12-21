@@ -108,7 +108,7 @@ To let users reach an internal source on purpose, set `DELVE_REQUEST_ALLOWED_NET
 DELVE_REQUEST_ALLOWED_NETWORKS="intranet.example.com,10.20.0.0/16"
 ```
 
-Allow the narrowest entries you can. A host name entry lets that name resolve to any address. A CIDR entry allows those addresses whatever the name.
+Allow the narrowest entries you can. A host name entry trusts whatever address that name resolves to, now and later: if its DNS record changes or is controlled by someone else, requests can reach the new address. Prefer CIDR entries for internal hosts. A CIDR entry allows those addresses whatever the name.
 
 ## Example Configuration
 

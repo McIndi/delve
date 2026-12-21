@@ -190,16 +190,33 @@ class UnattendedSearchTests(OwnerRuleBase):
         qb = Query.objects.create(name="b_saved", text="search index=t", user=self.b)
         self.assertEqual(self.texts(run_query("b_saved")), ["B-OWN"])
 
-    def test_adhoc_text_without_owner_sees_nothing(self):
-        rows = run_query("search index=t")
-        self.assertNotIn(SECRET, str(rows))
-        self.assertNotIn("B-OWN", str(rows))
+    def test_adhoc_text_without_owner_is_refused(self):
+        with self.assertRaises(PermissionError):
+            run_query("search index=t")
+
+    def test_missing_owner_is_refused_by_the_shared_check(self):
+        from events.models import require_active_identity
+        for user in (None, type("Anon", (), {"is_authenticated": False, "is_active": False})()):
+            with self.assertRaises(PermissionError):
+                require_active_identity(user)
+        q = Query.objects.create(name="orphan", text="search index=t", user=None)
+        with self.assertRaises(PermissionError):
+            run_query("orphan")
+        with self.assertRaises(PermissionError):
+            q.resolve(request=type("R", (), {"user": None})())
+
+    def test_id_lookup_checks_an_explicit_owner(self):
+        self.assertEqual(self.texts(run_query(str(self.query_a.pk), owner="userA")), [SECRET])
+        with self.assertRaises(ValueError):
+            run_query(str(self.query_a.pk), owner="userB")
 
     def test_inactive_owner_sees_nothing(self):
         self.a.is_active = False
         self.a.save()
-        rows = run_query("a_saved")
-        self.assertNotIn(SECRET, str(rows))
+        with self.assertRaises(PermissionError):
+            run_query("a_saved")
+        with self.assertRaises(PermissionError):
+            run_query(str(self.query_a.pk), owner="userA")
 
     def test_duplicate_names_do_not_crash(self):
         Query.objects.create(name="dup", text="search index=t", user=self.b)
@@ -313,3 +330,62 @@ class ScheduledAlertTests(OwnerRuleBase):
         Query.objects.create(name="alert", user=self.b, text="search index=t | send_email x y z")
         with self.assertRaises(ValueError):
             run_query("alert")
+
+
+class RelatedRecordsBeforeExecutionTests(OwnerRuleBase):
+    """The owner check runs before any statement is sent, for every operation."""
+
+    def run_b(self, text):
+        r = self.cb.post("/api/query/", {"name": "h", "text": text}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()
+
+    def test_immediate_operations_refuse_related_paths_before_running(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        for text in (
+            "search index=t | qs_aggregate n=Count(user__groups__user__username)",
+            "search index=t | qs_aggregate n=Max(user__groups__user__password)",
+            "search index=t | qs_annotate n=Count(user__groups__user) | qs_count",
+            "search index=t | qs_annotate n=Max(user__groups__user__password) | qs_first",
+            "search index=t | qs_filter user__groups__user__username=userA | qs_exists",
+            "search index=t | qs_filter user__groups__user__username=userA | qs_count",
+            "search index=t | qs_filter user__groups__user__username=userA | qs_delete",
+            "search index=t | qs_filter user__groups__user__username=userA | qs_update host='x'",
+            "search index=t | qs_filter user__groups__user__username=userA | qs_explain",
+            "search index=t | qs_order_by user__groups__user__password | qs_last",
+            "search index=t | qs_latest user__groups__user__date_joined",
+            "search index=t | qs_dates user__groups__user__date_joined day ASC",
+        ):
+            with CaptureQueriesContext(connection) as ctx:
+                rows = self.run_b(text)
+            self.assertIn("exception", str(rows)[:400] if rows else "exception", text)
+            self.assertNotIn("userA", str(rows), text)
+            self.assertFalse(
+                [q for q in ctx.captured_queries if "auth_group" in q["sql"].lower() and "SELECT" in q["sql"]
+                 and "events_event" in q["sql"].lower()],
+                text,
+            )
+        self.event_a.refresh_from_db()
+        self.assertEqual(self.event_a.text, SECRET)
+
+    def test_every_queryset_from_search_is_guarded(self):
+        from events.search_commands.util import OwnerQuery, scope_to_user
+
+        class Req:
+            user = self.b
+        qs = scope_to_user(Event.objects.all(), Req)
+        self.assertIsInstance(qs.query, OwnerQuery)
+        self.assertIsInstance(qs.filter(host="h").order_by("host").query, OwnerQuery)
+        with self.assertRaises(PermissionError):
+            qs.aggregate(n=__import__("django.db.models", fromlist=["Count"]).Count("user__groups__user"))
+
+    def test_search_terms_and_options_use_plain_field_names(self):
+        for text in (
+            "search user__groups__user__username=userA",
+            "search \"user;select 1\"=1",
+            "search --order-by user__groups__user__password",
+            "search --latest-by user__groups__user__password",
+        ):
+            rows = self.run_b(text)
+            self.assertIn("exception", rows[0], text)

@@ -41,6 +41,18 @@ def deep_update(d, u, depth=-1):
     return d
 
 
+def _find_user(owner):
+    from django.contrib.auth import get_user_model
+    U = get_user_model()
+    user = U.objects.filter(username=str(owner)).first()
+    if user is None:
+        try:
+            user = U.objects.filter(pk=owner).first()
+        except (ValueError, django.core.exceptions.ValidationError):
+            user = None
+    return user
+
+
 def run_query(id, owner=None, **kwargs):
     """Run a saved query without a signed-in user (for example from a schedule).
 
@@ -51,19 +63,16 @@ def run_query(id, owner=None, **kwargs):
     no owner and returns an error instead of data.
     """
     from events.models import Query
-    from django.contrib.auth import get_user_model
     try:
         query = Query.objects.get(pk=id)
+        if owner is not None and query.user_id is not None:
+            owner_user = _find_user(owner)
+            if owner_user is None or owner_user.pk != query.user_id:
+                raise ValueError("The query does not belong to the given owner")
     except (Query.DoesNotExist, django.core.exceptions.ValidationError):
         matches = Query.objects.filter(name=id)
         if owner is not None:
-            U = get_user_model()
-            owner_user = U.objects.filter(username=str(owner)).first()
-            if owner_user is None:
-                try:
-                    owner_user = U.objects.filter(pk=owner).first()
-                except (ValueError, django.core.exceptions.ValidationError):
-                    owner_user = None
+            owner_user = _find_user(owner)
             if owner_user is None:
                 raise ValueError(f"Unknown owner {owner!r}")
             matches = matches.filter(user=owner_user)
@@ -75,8 +84,10 @@ def run_query(id, owner=None, **kwargs):
         query = matches.order_by("-modified").first()
         if query is None:
             query = Query(text=id)
+    from events.models import require_active_identity
+
     class fake_request:
-        user = query.user
+        user = require_active_identity(query.user)
     events = query.resolve(request=fake_request, context=kwargs)
     return events
 

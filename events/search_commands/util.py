@@ -10,6 +10,7 @@ from types import GeneratorType
 from django.db.models.query import QuerySet
 from django.contrib.auth.models import Permission
 from django.db import models
+from django.db.models import sql
 from django.http import HttpRequest, HttpResponse
 
 from events.util import cast
@@ -58,46 +59,85 @@ def scope_to_user(queryset, request: HttpRequest):
         )
     if queryset.query.is_sliced:
         # Already scoped by search before it was sliced; Django cannot filter a slice.
+        return guard_queryset(queryset)
+    return guard_queryset(queryset.filter(user=request.user))
+
+
+def _check_joins(query, compiler) -> None:
+    """Refuse a compiled query that follows relations beyond the owner row.
+
+    A path such as ``user__groups__user`` would reach rows that belong to
+    other users. The only join allowed is the one from the base table to the
+    owner's own row, which the owner filter pins to the signed-in user.
+    """
+    model = query.model
+    if model is None:
+        return
+    try:
+        owner_table = model._meta.get_field("user").related_model._meta.db_table
+    except Exception:
+        owner_table = None
+    base_alias = query.get_initial_alias() if query.alias_map else None
+    for alias, join in query.alias_map.items():
+        if getattr(join, "join_type", None) is None:  # the base table
+            continue
+        if (
+            getattr(join, "table_name", None) == owner_table
+            and getattr(join, "parent_alias", None) == base_alias
+        ):
+            continue
+        raise PermissionError("Following relations beyond the owner is not allowed")
+
+
+class OwnerQuery(sql.Query):
+    """A query that checks its joins every time it is compiled, so the check
+    runs before any statement is sent, for every operation (iteration,
+    aggregate, count, update, delete, explain)."""
+
+    def get_compiler(self, using=None, connection=None, elide_empty=True):
+        compiler = super().get_compiler(using, connection, elide_empty)
+        original = compiler.as_sql
+
+        def as_sql(*args, **kwargs):
+            result = original(*args, **kwargs)
+            _check_joins(compiler.query, compiler)
+            return result
+
+        compiler.as_sql = as_sql
+        return compiler
+
+
+class OwnerQuerySet(QuerySet):
+    """Delete and update build their own query objects, so check first."""
+
+    def _check_owner_joins(self):
+        self.query.get_compiler(using=self.db).as_sql()
+
+    def delete(self):
+        self._check_owner_joins()
+        return super().delete()
+
+    def update(self, **kwargs):
+        self._check_owner_joins()
+        return super().update(**kwargs)
+
+
+def guard_queryset(queryset):
+    """Return the queryset with the owner join check built in."""
+    query = queryset.query
+    if isinstance(query, OwnerQuery) and isinstance(queryset, OwnerQuerySet):
         return queryset
-    return queryset.filter(user=request.user)
+    guarded = query.clone()
+    guarded.__class__ = OwnerQuery
+    result = OwnerQuerySet(model=queryset.model, query=guarded, using=queryset._db)
+    return result
 
 
 def assert_owner_joins_only(queryset) -> None:
-    """Refuse a queryset that follows relations beyond the owner row.
-
-    A path such as ``user__groups__user`` would reach rows that belong to
-    other users. The only join allowed is the one to the owner's own row,
-    which the owner filter already pins to the signed-in user.
-    """
-    if not isinstance(queryset, QuerySet):
-        return
-    query = queryset.query
-    if query.is_sliced:
-        query = query.clone()
-        query.clear_limits()
-    compiler = query.get_compiler(using=queryset.db)
-    try:
-        compiler.as_sql()  # builds every join that ordering, values and filters need
-    except Exception:
-        # A query that cannot be compiled cannot run either; still check the
-        # joins built so far.
-        pass
-    owner_table = None
-    try:
-        owner_field = queryset.model._meta.get_field("user")
-        owner_table = owner_field.related_model._meta.db_table
-    except Exception:
-        pass
-    base = queryset.model._meta.db_table
-    for alias, join in compiler.query.alias_map.items():
-        table = getattr(join, "table_name", None)
-        if getattr(join, "join_type", None) is None:  # the base table
-            continue
-        parent = getattr(join, "parent_alias", None)
-        base_alias = compiler.query.get_initial_alias()
-        if table == owner_table and parent == base_alias:
-            continue
-        raise PermissionError("Following relations beyond the owner is not allowed")
+    """Compile the queryset now and refuse it if it leaves the owner row."""
+    if isinstance(queryset, QuerySet):
+        queryset = guard_queryset(queryset)
+        queryset.query.get_compiler(using=queryset.db).as_sql()
 
 
 def resolve_model(path: str):

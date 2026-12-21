@@ -269,7 +269,7 @@ Here is an example template for the custom dashboard:
 
 ### Creating Custom Alerts and Notifications
 
-Delve provides two methods for implementing alerts: search-based alerts using the `send_email` command and processor-based alerts using the `DELVE_PROCESSOR_MAP`.
+Delve provides two methods for implementing alerts: scheduled searches and processor-based alerts using the `DELVE_PROCESSOR_MAP`. The `send_email` search command is not registered in this release, so a scheduled search cannot send email by itself; use a processor-based alert for email.
 
 #### Search-based Alerts
 
@@ -287,8 +287,9 @@ search --last-15-minutes text__icontains=fail index=logs
 | qs_annotate count=Count(host)
 | qs_order_by count
 | qs_filter count__gt=100
-| send_email to="team@example.com" subject="High Failure Rate Alert"
 ```
+
+A saved query runs as the user who owns it and sees only that user's events.
 
 2. Schedule the saved query using Django Q:
    1. Ensure the Q cluster is running (`python manage.py qcluster` or via Windows Service)
@@ -300,7 +301,7 @@ search --last-15-minutes text__icontains=fail index=logs
       Name: "High Error Rate Alert"
       Func: "events.util.run_query"
       Hook: None
-      Args: '["High Error Rate Alert"]'  # Use your saved query name here
+      Args: '["High Error Rate Alert", "alice"]'  # Saved query name, then its owner's username
       Schedule Type: CRON
       Cron: */15 * * * *  # Runs every 15 minutes
       ```
@@ -308,6 +309,8 @@ search --last-15-minutes text__icontains=fail index=logs
       - `Repeats`: -1 for infinite repetition
       - `Next Run`: When the schedule should start
       - `Cluster`: Leave as default
+
+Give the owner's username (or user id) as the second argument. If two users have a query with the same name, a name-only schedule is refused. The owner must be an active account; the search fails if it is not.
 
 Note: For Windows installations using the Delve service, make sure the service is running to process scheduled tasks (ie. make sure a `qcluster` command is included DELVE_SERVICE_COMMANDS). You can check the service status in Windows Services (services.msc).
 

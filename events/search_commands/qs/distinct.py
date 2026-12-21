@@ -10,6 +10,7 @@ from django.db.models.query import QuerySet
 from django.http import HttpRequest
 
 from events.search_commands.decorators import search_command
+from ._util import validate_field_names
 
 distinct_parser = argparse.ArgumentParser(
     prog="distinct",
@@ -52,4 +53,4 @@ def distinct(request: HttpRequest, events: QuerySet, argv: List[str], environmen
         )
     
     log.debug(f"Received {args=}")
-    return events.distinct(*args.field_names)
+    return events.distinct(*validate_field_names(args.field_names))
