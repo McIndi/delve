@@ -72,7 +72,7 @@ class ExplodeTimestampTests(APITestCase):
         """
         query = Query(
             name="test",
-            text="search index=test | explode extracted_fields | mark_timestamp timestamp |  explode_timestamp timestamp",
+            text="search index=test --order-by extracted_fields__timestamp | explode extracted_fields | mark_timestamp timestamp |  explode_timestamp timestamp",
             user=self.user,
         )
         results = query.resolve(

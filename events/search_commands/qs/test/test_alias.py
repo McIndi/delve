@@ -72,7 +72,7 @@ class AliasTests(APITestCase):
         # Alias needs to be used in order to appear in the results, so we use it with qs_values
         query = Query(
             name="test",
-            text="search index=test | qs_alias foo_alias=KT(extracted_fields__foo) bar_alias=KT(extracted_fields__bar) | qs_annotate foo_alias=Sum(foo_alias) bar_alias=Sum(bar_alias)",
+            text="search index=test | qs_alias foo_alias=Cast(KT(extracted_fields__foo),IntegerField) bar_alias=Cast(KT(extracted_fields__bar),IntegerField) | qs_annotate foo_alias=Sum(foo_alias) bar_alias=Sum(bar_alias)",
             user=self.user,
         )
         results = query.resolve(

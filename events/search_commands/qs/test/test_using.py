@@ -71,7 +71,7 @@ class UsingTests(APITestCase):
         """
         query = Query(
             name="test",
-            text="search index=test | qs_using default",
+            text="search index=test --order-by extracted_fields__foo | qs_using default",
             user=self.user,
         )
         results = query.resolve(

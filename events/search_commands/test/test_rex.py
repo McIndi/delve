@@ -70,7 +70,7 @@ class RexTests(APITestCase):
         """
         query = Query(
             name="test",
-            text=r"search index=test | explode extracted_fields | rex -f foo 'foo_(?P<bar>\d+)'",
+            text=r"search index=test --order-by extracted_fields__foo | explode extracted_fields | rex -f foo 'foo_(?P<bar>\d+)'",
             user=self.user,
         )
         results = query.resolve(
