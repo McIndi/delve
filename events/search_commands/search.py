@@ -100,7 +100,7 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
     to_check += [o.lstrip("-") for o in (args.order_by or []) if o.strip()]
     to_check += list(args.latest_by or [])
     for path in to_check:
-        validate_lookup_path(model, validate_field_path(path.strip()), (), shared)
+        validate_lookup_path(model, path.strip(), (), shared)
 
     for search_filter in search_filters:
         ret = ret.filter(search_filter)

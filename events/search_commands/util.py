@@ -121,15 +121,19 @@ def validate_lookup_path(model, path, annotations=(), shared=False, extra_aliase
     A path that crosses a relation to any other model is refused before a
     query is built, so it cannot compile into a join or a nested subquery.
     """
+    from events.search_commands.qs._util import validate_field_path
+    path = validate_field_path(path)
     parts = path.split("__")
     first = parts[0]
-    if first in annotations or first in extra_aliases:
-        return path
-    if first == "pk":
-        return path
+    # Real fields and relations come first. An annotation can never stand in
+    # for one, so a name that is also a real field gets the relation rules.
     try:
-        field = model._meta.get_field(first)
+        field = model._meta.get_field(first) if first != "pk" else model._meta.pk
     except Exception:
+        field = None
+    if field is None:
+        if first in annotations or first in extra_aliases:
+            return path
         raise ValueError(f"Unknown field: {first!r}")
     if not getattr(field, "is_relation", False):
         return path
@@ -151,6 +155,25 @@ def validate_lookup_path(model, path, annotations=(), shared=False, extra_aliase
     if inner.is_relation or inner.name == "password":
         raise PermissionError(f"Following the relation {first!r} is not allowed")
     return path
+
+
+def check_alias_name(name):
+    """Refuse an alias that equals a real field or relation of the model."""
+    scope = _scope.get()
+    if scope is None:
+        return name
+    model = scope[0]
+    names = set()
+    for f in model._meta.get_fields():
+        names.add(f.name)
+        if getattr(f, "attname", None):
+            names.add(f.attname)
+        if getattr(f, "related_name", None):
+            names.add(f.related_name)
+    names.add("pk")
+    if name in names:
+        raise ValueError(f"The name {name!r} is already a field of this model")
+    return name
 
 
 def check_current_path(path, extra_aliases=()):

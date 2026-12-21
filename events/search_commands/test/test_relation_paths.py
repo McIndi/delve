@@ -117,3 +117,83 @@ class RelationPathTests(RelationPathBase):
         self.assertEqual([r["text"] for r in rows], ["B-EVENT"])
         self.assertIn("exception", self.search_as(self.b, "search user__password__startswith=x")[0])
         self.assertIn("exception", self.search_as(self.b, "search user__groups__name=Users")[0])
+
+
+ALIAS_TERMS = [
+    # an alias that is named like a real field or relation must not hide it
+    "search | qs_filter user=Lower(host), user__groups__name='Users'",
+    "search | qs_filter user=Lower(host), user__queries__name='a_saved'",
+    "search | qs_exclude queries=Lower(host), user__groups__name='Users'",
+    "search | qs_filter group=Lower(host), user__groups__name='Users'",
+    "search | qs_filter owner=Lower(host), user__queries__name='a_saved'",
+    "search | qs_annotate user=Lower(host)",
+    "search | qs_annotate host=Lower(text)",
+    "search | qs_alias user=Lower(host)",
+    "search | qs_aggregate user=Count(id), n=Max(user__queries__name)",
+    "search | qs_update user=Lower(host)",
+    "search | qs_values user=Lower(host), user__groups__name",
+    "search | qs_order_by user=Lower(host), user__groups__name",
+    "search | qs_group_by user=Lower(host), user__groups__name",
+    "search | qs_having user=Lower(host), user__groups__name='x'",
+    "search | qs_annotate n=Lower(host) | qs_filter n__user__groups__name='x'",
+    "search | qs_annotate n=Lower(host) | qs_filter user__groups__name='x'",
+    "search | qs_annotate n=F(user__groups__name)",
+    "search | qs_annotate n=Lower(host), m=F(n__groups)",
+]
+
+
+class AliasShadowTests(RelationPathBase):
+    def test_an_alias_cannot_hide_a_real_field_or_relation(self):
+        for user in (self.b, self.analyst):
+            for text in ALIAS_TERMS:
+                rows = self.search_as(user, text)
+                self.assertTrue(rows and "exception" in rows[0], f"{user.username}: {text} -> {str(rows)[:120]}")
+
+    def test_an_alias_from_an_earlier_step_still_works(self):
+        for user in (self.b, self.analyst):
+            rows = self.search_as(user, "search | qs_annotate lowhost=Lower(host) | qs_filter lowhost='h'")
+            self.assertNotIn("exception", str(rows)[:200])
+            rows = self.search_as(user, "search | qs_annotate lowhost=Lower(host) | qs_order_by lowhost")
+            self.assertNotIn("exception", str(rows)[:200])
+
+    def test_an_alias_that_was_never_defined_is_refused(self):
+        rows = self.search_as(self.b, "search | qs_filter nothing_here='x'")
+        self.assertIn("exception", rows[0])
+
+    def test_alias_named_like_a_relation_on_another_model_is_refused(self):
+        for text in ("search --model events.models.Query | qs_annotate user=Lower(name)",
+                     "search --model events.models.Query | qs_filter user=Lower(name), user__groups__name='x'",
+                     "search --model events.models.LocalContext | qs_annotate user=Lower(name)"):
+            rows = self.search_as(self.b, text)
+            self.assertTrue(rows and "exception" in rows[0], text)
+
+
+class SingleValidatorGuard(APITestCase):
+    """Every qs command that turns user text into a field name must go through
+    the shared validator. A new command that does not is caught here."""
+
+    # commands that take no field names at all
+    NO_NAMES = {"count", "exists", "first", "last", "limit", "reverse", "sql", "using",
+                "delete", "select_related", "explain"}
+    SHARED = ("generate_keyword_args", "validate_field_names", "check_current_path")
+
+    def test_every_qs_command_uses_the_shared_validator(self):
+        import pathlib
+        import events.search_commands.qs as pkg
+        for path in sorted(pathlib.Path(pkg.__file__).parent.glob("*.py")):
+            name = path.stem
+            if name.startswith("_") or name in self.NO_NAMES:
+                continue
+            src = path.read_text(encoding="utf-8")
+            self.assertTrue(any(w in src for w in self.SHARED),
+                            f"qs_{name} must validate names with the shared validator")
+            # no private copy of the name checks
+            self.assertNotIn("validate_field_path", src, name)
+            self.assertNotIn("validate_lookup_path", src, name)
+
+    def test_search_and_join_use_the_same_lookup_validator(self):
+        import pathlib
+        base = pathlib.Path(__file__).resolve().parent.parent
+        for name in ("search.py", "join.py"):
+            src = (base / name).read_text(encoding="utf-8")
+            self.assertIn("validate_lookup_path", src, name)

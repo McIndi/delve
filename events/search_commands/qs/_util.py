@@ -310,7 +310,7 @@ def parse_function_args(func_name, func_args):
             args.append(arg.strip())
     return args, kwargs
 
-def generate_keyword_args(parsed_expressions, check_paths=True):
+def generate_keyword_args(parsed_expressions, check_paths=True, defines_aliases=False):
     """
     Build Django expressions from parsed data using an allowlist.
 
@@ -417,13 +417,13 @@ def generate_keyword_args(parsed_expressions, check_paths=True):
                 if isinstance(value, tuple):
                     keyword_args[validate_alias(key)] = as_expression(value)
                     aliases.add(key)
+                    if check_paths and defines_aliases:
+                        from events.search_commands.util import check_alias_name
+                        check_alias_name(key)
                     continue
                 path = validate_field_path(key)
                 paths.append(path)
-                if False:
-                    pass
-                else:
-                    keyword_args[path] = literal(value)
+                keyword_args[path] = literal(value)
         elif isinstance(expr, str):
             # A bare name is a field to select, group or order by.
             text = str(expr)
