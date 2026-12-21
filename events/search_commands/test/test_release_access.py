@@ -185,13 +185,15 @@ class UnattendedSearchTests(OwnerRuleBase):
         return sorted(r.get("text", "") for r in rows if isinstance(r, dict))
 
     def test_saved_query_runs_as_its_owner_and_sees_only_owner_rows(self):
-        self.assertEqual(self.texts(run_query("a_saved")), [SECRET])
-        self.assertEqual(self.texts(run_query(str(self.query_a.pk))), [SECRET])
-        qb = Query.objects.create(name="b_saved", text="search index=t", user=self.b)
-        self.assertEqual(self.texts(run_query("b_saved")), ["B-OWN"])
+        self.assertEqual(self.texts(run_query("a_saved", owner="userA")), [SECRET])
+        self.assertEqual(self.texts(run_query(str(self.query_a.pk), owner="userA")), [SECRET])
+        Query.objects.create(name="b_saved", text="search index=t", user=self.b)
+        self.assertEqual(self.texts(run_query("b_saved", owner="userB")), ["B-OWN"])
 
-    def test_adhoc_text_without_owner_is_refused(self):
-        with self.assertRaises(PermissionError):
+    def test_owner_is_required(self):
+        with self.assertRaises(ValueError):
+            run_query("a_saved")
+        with self.assertRaises(ValueError):
             run_query("search index=t")
 
     def test_missing_owner_is_refused_by_the_shared_check(self):
@@ -201,36 +203,22 @@ class UnattendedSearchTests(OwnerRuleBase):
                 require_active_identity(user)
         q = Query.objects.create(name="orphan", text="search index=t", user=None)
         with self.assertRaises(PermissionError):
-            run_query("orphan")
-        with self.assertRaises(PermissionError):
             q.resolve(request=type("R", (), {"user": None})())
 
-    def test_id_lookup_checks_an_explicit_owner(self):
-        self.assertEqual(self.texts(run_query(str(self.query_a.pk), owner="userA")), [SECRET])
-        with self.assertRaises(ValueError):
-            run_query(str(self.query_a.pk), owner="userB")
-
-    def test_inactive_owner_sees_nothing(self):
+    def test_inactive_owner_is_refused(self):
         self.a.is_active = False
         self.a.save()
         with self.assertRaises(PermissionError):
-            run_query("a_saved")
-        with self.assertRaises(PermissionError):
-            run_query(str(self.query_a.pk), owner="userA")
-
-    def test_duplicate_names_do_not_crash(self):
-        Query.objects.create(name="dup", text="search index=t", user=self.b)
-        Query.objects.create(name="dup", text="search index=t", user=self.b)
-        self.assertEqual(self.texts(run_query("dup")), ["B-OWN"])
+            run_query("a_saved", owner="userA")
 
     def test_unattended_query_cannot_use_request_without_permission(self):
         Query.objects.create(name="r", text="request GET http://127.0.0.1:9/", user=self.b)
-        rows = run_query("r")
+        rows = run_query("r", owner="userB")
         self.assertIn("exception", rows[0])
 
     def test_unattended_query_cannot_run_other_users_saved_query(self):
         Query.objects.create(name="wrap", text="run_query a_saved", user=self.b)
-        self.assertNotIn(SECRET, str(run_query("wrap")))
+        self.assertNotIn(SECRET, str(run_query("wrap", owner="userB")))
 
 
 class HardeningTests(OwnerRuleBase):

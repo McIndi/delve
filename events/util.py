@@ -41,50 +41,38 @@ def deep_update(d, u, depth=-1):
     return d
 
 
-def _find_user(owner):
-    from django.contrib.auth import get_user_model
-    U = get_user_model()
-    user = U.objects.filter(username=str(owner)).first()
-    if user is None:
-        try:
-            user = U.objects.filter(pk=owner).first()
-        except (ValueError, django.core.exceptions.ValidationError):
-            user = None
-    return user
-
-
 def run_query(id, owner=None, **kwargs):
     """Run a saved query without a signed-in user (for example from a schedule).
 
-    The search runs as the query's owner and sees only that owner's data.
-    ``id`` is a query id or name. Give ``owner`` (a user id or username) when
-    several users have a query with the same name. Without ``owner``, a name
-    used by more than one user is refused. Text that is not a saved query has
-    no owner and returns an error instead of data.
+    Both arguments are required. ``id`` is the saved query's id, or its name
+    among the owner's queries. ``owner`` is the owner's username or user id.
+    The query is looked up once, bound to that owner, and must match exactly
+    one saved query. The search runs as that owner, who must be active, and
+    sees only that owner's data. Anything else is refused.
     """
-    from events.models import Query
+    from uuid import UUID
+    from django.db.models import Q
+    from events.models import Query, require_active_identity
+
+    if owner is None or str(owner).strip() == "":
+        raise ValueError("run_query needs an owner: pass owner=<username or user id>")
+    who = Q(user__username=str(owner))
     try:
-        query = Query.objects.get(pk=id)
-        if owner is not None and query.user_id is not None:
-            owner_user = _find_user(owner)
-            if owner_user is None or owner_user.pk != query.user_id:
-                raise ValueError("The query does not belong to the given owner")
-    except (Query.DoesNotExist, django.core.exceptions.ValidationError):
-        matches = Query.objects.filter(name=id)
-        if owner is not None:
-            owner_user = _find_user(owner)
-            if owner_user is None:
-                raise ValueError(f"Unknown owner {owner!r}")
-            matches = matches.filter(user=owner_user)
-        elif matches.values("user").distinct().count() > 1:
-            raise ValueError(
-                f"Several users have a query named {id!r}; pass owner=<username>"
-            )
-        # A user can reuse a name; the most recently changed query wins.
-        query = matches.order_by("-modified").first()
-        if query is None:
-            query = Query(text=id)
-    from events.models import require_active_identity
+        who |= Q(user__pk=UUID(str(owner)))
+    except ValueError:
+        pass
+    try:
+        what = Q(pk=UUID(str(id)))
+    except ValueError:
+        what = Q(name=str(id))
+    # One lookup. More than one match, or none, is refused.
+    matches = list(Query.objects.select_related("user").filter(who, what)[:2])
+    if len(matches) != 1:
+        raise ValueError(
+            "Expected exactly one saved query for this owner and id or name, "
+            f"found {len(matches)}"
+        )
+    query = matches[0]
 
     class fake_request:
         user = require_active_identity(query.user)

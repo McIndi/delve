@@ -301,7 +301,8 @@ A saved query runs as the user who owns it and sees only that user's events.
       Name: "High Error Rate Alert"
       Func: "events.util.run_query"
       Hook: None
-      Args: '["High Error Rate Alert", "alice"]'  # Saved query name, then its owner's username
+      Args: 'High Error Rate Alert'  # The saved query's name or id (a Python literal, not JSON)
+      Keyword arguments: owner='alice'  # Required: the saved query owner's username or user id
       Schedule Type: CRON
       Cron: */15 * * * *  # Runs every 15 minutes
       ```
@@ -310,7 +311,7 @@ A saved query runs as the user who owns it and sees only that user's events.
       - `Next Run`: When the schedule should start
       - `Cluster`: Leave as default
 
-Give the owner's username (or user id) as the second argument. If two users have a query with the same name, a name-only schedule is refused. The owner must be an active account; the search fails if it is not.
+The `owner` argument is required. Delve looks up one saved query that matches both the name (or id) and that owner. If none or more than one match, the task fails and nothing runs. A schedule without `owner` fails. The owner must be an active account. In Django Q2 the Args field holds Python literals such as `'name', 'more'`, and the Keyword arguments field holds `owner='alice'`; a JSON list is read as one list argument.
 
 Note: For Windows installations using the Delve service, make sure the service is running to process scheduled tasks (ie. make sure a `qcluster` command is included DELVE_SERVICE_COMMANDS). You can check the service status in Windows Services (services.msc).
 

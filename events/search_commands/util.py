@@ -67,22 +67,23 @@ def _check_joins(query, compiler) -> None:
     """Refuse a compiled query that follows relations beyond the owner row.
 
     A path such as ``user__groups__user`` would reach rows that belong to
-    other users. The only join allowed is the one from the base table to the
-    owner's own row, which the owner filter pins to the signed-in user.
+    other users. The only join allowed is the model's own owner field, from
+    the base table. Any other relation, even to the same user table, is refused.
     """
     model = query.model
     if model is None:
         return
     try:
-        owner_table = model._meta.get_field("user").related_model._meta.db_table
+        owner_field = model._meta.get_field("user")
     except Exception:
-        owner_table = None
+        owner_field = None
     base_alias = query.get_initial_alias() if query.alias_map else None
     for alias, join in query.alias_map.items():
         if getattr(join, "join_type", None) is None:  # the base table
             continue
         if (
-            getattr(join, "table_name", None) == owner_table
+            owner_field is not None
+            and getattr(join, "join_field", None) is owner_field
             and getattr(join, "parent_alias", None) == base_alias
         ):
             continue
