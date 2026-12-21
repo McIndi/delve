@@ -82,7 +82,8 @@ class UserScopingMatrix(APITestCase):
 
     def test_search_cannot_filter_on_other_owner(self):
         rows = self.run_as(self.client_b, f"search user_id={self.a.pk}")
-        self.assertEqual(rows, [])
+        self.assertIn("[relation]", rows[0]["exception"])
+        self.assertNotIn(SECRET, str(rows))
 
     def test_search_latest_and_latest_by_are_scoped(self):
         self.assert_clean(self.run_as(self.client_b, "search --latest"))

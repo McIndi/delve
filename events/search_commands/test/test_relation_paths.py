@@ -58,6 +58,66 @@ RELATION_TERMS = [
 ]
 
 
+# Calls that do not exist at all are refused as unsupported functions.
+UNSUPPORTED = {
+    "search | qs_filter Exists(user__queries)": "is not supported",
+    "search | qs_annotate n=Subquery(user__queries)": "is not supported",
+    "search | qs_filter id__in=Subquery(user__queries)": "is not supported",
+    # list literals are not accepted by the expression parser at all
+    "search | qs_filter user__queries__name__in=['a_saved']": "Unsupported AST node type: List",
+}
+
+# Owner and relation names, with and without a lookup suffix.
+OWNER_NAME_TERMS = [
+    "search user=1",
+    "search user_id=1",
+    "search user_id__in=[1]",
+    "search user_id__in=[1,2]",
+    "search user__username=userA",
+    "search user__id=1",
+    "search user__pk=1",
+    "search user__isnull=False",
+    "search !user_id=1",
+    "search --order-by=user",
+    "search --order-by=-user_id",
+    "search --latest-by user_id",
+    "search | qs_filter user_id=1",
+    "search | qs_filter user_id__in=1",
+    "search | qs_filter user__username='userA'",
+    "search | qs_exclude user_id__in=1",
+    "search | qs_filter Q(user_id=1)",
+    "search | qs_order_by user_id",
+    "search | qs_values user_id",
+    "search | qs_values user",
+    "search | qs_only user_id",
+    "search | qs_defer user",
+    "search | qs_distinct user_id",
+    "search | qs_annotate n=F(user_id)",
+    "search | qs_aggregate n=Max(user_id)",
+    "search | qs_group_by user_id",
+    "search | qs_update user_id=1",
+    "search | qs_latest user_id",
+]
+
+# Reverse relation names on the owner model and on others, reached from Event.
+REVERSE_TERMS = [
+    "search queries__name=a_saved",
+    "search local_contexts__name=ctx",
+    "search | qs_filter queries__name='a_saved'",
+]
+
+# JSON keys and plain fields stay usable.
+JSON_AND_PLAIN_TERMS = [
+    "search extracted_fields__foo=1",
+    "search extracted_fields__foo__bar__gt=1",
+    "search | qs_filter extracted_fields__foo__gt=1",
+    "search | qs_order_by extracted_fields__foo",
+    "search | qs_values extracted_fields__foo",
+    "search index=t host=h",
+    "search | qs_filter pk__isnull=False",
+]
+
+
 class RelationPathBase(APITestCase):
     def setUp(self):
         U = get_user_model()
@@ -85,6 +145,8 @@ class RelationPathTests(RelationPathBase):
             with CaptureQueriesContext(connection) as ctx:
                 rows = self.search_as(user, text)
             self.assertTrue(rows and "exception" in rows[0], f"{user.username}: {text} -> {str(rows)[:120]}")
+            code = UNSUPPORTED.get(text, "[relation]")
+            self.assertIn(code, rows[0]["exception"], f"{user.username}: {text}")
             # nothing about the protected tables was read
             sql = " ".join(q["sql"].lower() for q in ctx.captured_queries
                            if "events_event" in q["sql"].lower() and q["sql"].lower().startswith("select"))
@@ -105,49 +167,82 @@ class RelationPathTests(RelationPathBase):
             self.assertIn("exception", rows[0], text)
 
     def test_own_plain_fields_and_json_keys_still_work(self):
-        for text in ("search index=t", "search host=h --order-by -created", "search user_id=" + repr(str(self.b.pk)),
+        for text in ("search index=t", "search host=h --order-by -created",
                      "search | qs_filter extracted_fields__foo__gt=1", "search | qs_order_by host",
                      "search | qs_values host text", "search | qs_annotate n=Lower(host) | qs_filter n='h'",
                      "search | qs_aggregate n=Count(id)", "search | qs_filter pk__isnull=False"):
             rows = self.search_as(self.b, text)
             self.assertNotIn("exception", str(rows)[:200], text)
 
-    def test_owner_relation_allows_only_plain_own_fields_in_normal_search(self):
-        rows = self.search_as(self.b, "search user__username=userB")
-        self.assertEqual([r["text"] for r in rows], ["B-EVENT"])
-        self.assertIn("exception", self.search_as(self.b, "search user__password__startswith=x")[0])
-        self.assertIn("exception", self.search_as(self.b, "search user__groups__name=Users")[0])
+    def test_owner_and_relation_names_are_refused_in_both_modes(self):
+        for user in (self.b, self.analyst):
+            for text in OWNER_NAME_TERMS:
+                rows = self.search_as(user, text)
+                self.assertTrue(rows and "exception" in rows[0], f"{user.username}: {text}")
+                self.assertIn("[relation]", rows[0]["exception"], f"{user.username}: {text}")
+
+    def test_reverse_relation_names_are_refused(self):
+        for user in (self.b, self.analyst):
+            for text in REVERSE_TERMS:
+                rows = self.search_as(user, text)
+                self.assertTrue(rows and "exception" in rows[0], f"{user.username}: {text}")
+                self.assertIn("[unknown_field]", rows[0]["exception"], f"{user.username}: {text}")
+
+    def test_json_keys_and_plain_fields_work_in_both_modes(self):
+        for user in (self.b, self.analyst):
+            for text in JSON_AND_PLAIN_TERMS:
+                rows = self.search_as(user, text)
+                self.assertNotIn("exception", str(rows)[:300], f"{user.username}: {text}")
+
+    def test_the_validator_raises_the_specific_refusal(self):
+        from events.search_commands.util import PathRefused, validate_lookup_path
+        cases = [("user", "relation"), ("user_id", "relation"), ("user_id__in", "relation"),
+                 ("user__username", "relation"), ("nothing", "unknown_field"),
+                 ("queries__name", "unknown_field")]
+        for shared in (False, True):
+            for path, code in cases:
+                with self.assertRaises(PathRefused) as ctx:
+                    validate_lookup_path(Event, path, (), shared)
+                self.assertEqual(ctx.exception.code, code, path)
+                self.assertIn(f"[{code}]", str(ctx.exception))
+        # an annotation may not take the place of a real field
+        with self.assertRaises(PathRefused) as ctx:
+            validate_lookup_path(Event, "user__username", ("user",), False)
+        self.assertEqual(ctx.exception.code, "relation")
+        for ok in ("host", "extracted_fields__a__b", "pk", "created__gt", "lowhost"):
+            validate_lookup_path(Event, ok, ("lowhost",), False)
 
 
-ALIAS_TERMS = [
+ALIAS_TERMS = {
     # an alias that is named like a real field or relation must not hide it
-    "search | qs_filter user=Lower(host), user__groups__name='Users'",
-    "search | qs_filter user=Lower(host), user__queries__name='a_saved'",
-    "search | qs_exclude queries=Lower(host), user__groups__name='Users'",
-    "search | qs_filter group=Lower(host), user__groups__name='Users'",
-    "search | qs_filter owner=Lower(host), user__queries__name='a_saved'",
-    "search | qs_annotate user=Lower(host)",
-    "search | qs_annotate host=Lower(text)",
-    "search | qs_alias user=Lower(host)",
-    "search | qs_aggregate user=Count(id), n=Max(user__queries__name)",
-    "search | qs_update user=Lower(host)",
-    "search | qs_values user=Lower(host), user__groups__name",
-    "search | qs_order_by user=Lower(host), user__groups__name",
-    "search | qs_group_by user=Lower(host), user__groups__name",
-    "search | qs_having user=Lower(host), user__groups__name='x'",
-    "search | qs_annotate n=Lower(host) | qs_filter n__user__groups__name='x'",
-    "search | qs_annotate n=Lower(host) | qs_filter user__groups__name='x'",
-    "search | qs_annotate n=F(user__groups__name)",
-    "search | qs_annotate n=Lower(host), m=F(n__groups)",
-]
+    "search | qs_filter user=Lower(host) user__groups__name='Users'": "[relation]",
+    "search | qs_filter user=Lower(host) user__queries__name='a_saved'": "[relation]",
+    "search | qs_filter user_id=Lower(host) user_id__in=1": "[relation]",
+    "search | qs_exclude user=Lower(host) user__groups__name='Users'": "[relation]",
+    "search | qs_order_by user=Lower(host) user__groups__name": "[relation]",
+    "search | qs_having user=Lower(host) user__groups__name='x'": "[relation]",
+    "search | qs_annotate user=Lower(host)": "[alias_shadows_field]",
+    "search | qs_annotate user_id=Lower(host)": "[alias_shadows_field]",
+    "search | qs_annotate host=Lower(text)": "[alias_shadows_field]",
+    "search | qs_annotate pk=Lower(text)": "[alias_shadows_field]",
+    "search | qs_alias user=Lower(host)": "[alias_shadows_field]",
+    "search | qs_alias user_id=Lower(host)": "[alias_shadows_field]",
+    "search | qs_aggregate user=Count(id) n=Max(user__queries__name)": "[alias_shadows_field]",
+    "search | qs_values user=Lower(host) user__groups__name": "[alias_shadows_field]",
+    "search | qs_group_by user=Lower(host) user__groups__name": "[alias_shadows_field]",
+    "search | qs_update user=Lower(host)": "cannot be changed",
+    "search | qs_annotate n=F(user__groups__name)": "[relation]",
+    "search | qs_annotate n=Lower(host) m=F(n__groups)": "Unsupported lookup",
+}
 
 
 class AliasShadowTests(RelationPathBase):
     def test_an_alias_cannot_hide_a_real_field_or_relation(self):
         for user in (self.b, self.analyst):
-            for text in ALIAS_TERMS:
+            for text, code in ALIAS_TERMS.items():
                 rows = self.search_as(user, text)
                 self.assertTrue(rows and "exception" in rows[0], f"{user.username}: {text} -> {str(rows)[:120]}")
+                self.assertIn(code, rows[0]["exception"], f"{user.username}: {text}")
 
     def test_an_alias_from_an_earlier_step_still_works(self):
         for user in (self.b, self.analyst):
@@ -158,14 +253,15 @@ class AliasShadowTests(RelationPathBase):
 
     def test_an_alias_that_was_never_defined_is_refused(self):
         rows = self.search_as(self.b, "search | qs_filter nothing_here='x'")
-        self.assertIn("exception", rows[0])
+        self.assertIn("[unknown_field]", rows[0]["exception"])
 
     def test_alias_named_like_a_relation_on_another_model_is_refused(self):
         for text in ("search --model events.models.Query | qs_annotate user=Lower(name)",
-                     "search --model events.models.Query | qs_filter user=Lower(name), user__groups__name='x'",
+                     "search --model events.models.Query | qs_filter user=Lower(name) user__groups__name='x'",
                      "search --model events.models.LocalContext | qs_annotate user=Lower(name)"):
             rows = self.search_as(self.b, text)
             self.assertTrue(rows and "exception" in rows[0], text)
+            self.assertIn("[alias_shadows_field]" if "qs_annotate" in text else "[relation]", rows[0]["exception"], text)
 
 
 class SingleValidatorGuard(APITestCase):

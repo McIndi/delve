@@ -114,65 +114,61 @@ def reset_path_scope(token) -> None:
         _scope.reset(token)
 
 
-def validate_lookup_path(model, path, annotations=(), shared=False, extra_aliases=()):
-    """Allow only the model's own plain fields (and their JSON keys and
-    lookups) and, for a normal search, the owner's own plain fields.
+class PathRefused(PermissionError):
+    """A field path the search commands will not follow.
 
-    A path that crosses a relation to any other model is refused before a
-    query is built, so it cannot compile into a join or a nested subquery.
+    ``code`` says why: ``relation`` (a foreign key, its id attribute, a
+    reverse relation or anything after one), ``unknown_field`` or
+    ``alias_shadows_field``. The code is also the start of the message.
+    """
+
+    def __init__(self, code, detail):
+        self.code = code
+        super().__init__(f"[{code}] {detail}")
+
+
+def validate_lookup_path(model, path, annotations=(), shared=False, extra_aliases=()):
+    """The one rule for every name a user types.
+
+    The first segment must be a concrete, non-relation field of the model
+    (JSON keys and plain lookups may follow), or an annotation this pipeline
+    step defines when no real field has that name. Foreign keys, their id
+    attributes (``user``, ``user_id``) and reverse relations are refused, with
+    or without a lookup suffix, in every mode. The owner is already applied by
+    the scope, so no search needs to name it.
     """
     from events.search_commands.qs._util import validate_field_path
     path = validate_field_path(path)
-    parts = path.split("__")
-    first = parts[0]
-    # Real fields and relations come first. An annotation can never stand in
-    # for one, so a name that is also a real field gets the relation rules.
-    try:
-        field = model._meta.get_field(first) if first != "pk" else model._meta.pk
-    except Exception:
-        field = None
+    first = path.split("__")[0]
+    field = model._meta.pk if first == "pk" else None
+    if field is None:
+        for candidate in model._meta.get_fields(include_hidden=True):
+            if first in (candidate.name, getattr(candidate, "attname", None)):
+                field = candidate
+                break
     if field is None:
         if first in annotations or first in extra_aliases:
             return path
-        raise ValueError(f"Unknown field: {first!r}")
-    if not getattr(field, "is_relation", False):
-        return path
-    owner = None
-    try:
-        owner = model._meta.get_field("user")
-    except Exception:
-        pass
-    if first == "user_id" or (first == "user" and len(parts) == 1 and not shared):
-        return path
-    if shared or field is not owner or not field.concrete:
-        raise PermissionError(f"Following the relation {first!r} is not allowed")
-    # The owner's own record: plain fields only, never the password hash.
-    related = field.related_model
-    try:
-        inner = related._meta.get_field(parts[1])
-    except Exception:
-        raise PermissionError(f"Following the relation {first!r} is not allowed")
-    if inner.is_relation or inner.name == "password":
-        raise PermissionError(f"Following the relation {first!r} is not allowed")
+        raise PathRefused("unknown_field", f"Unknown field: {first!r}")
+    if getattr(field, "is_relation", False) or not getattr(field, "concrete", False):
+        raise PathRefused("relation", f"Following the relation {first!r} is not allowed")
     return path
 
 
 def check_alias_name(name):
-    """Refuse an alias that equals a real field or relation of the model."""
+    """Refuse an alias that equals a real field, id attribute or relation."""
     scope = _scope.get()
     if scope is None:
         return name
     model = scope[0]
-    names = set()
-    for f in model._meta.get_fields():
+    names = {"pk"}
+    for f in model._meta.get_fields(include_hidden=True):
         names.add(f.name)
-        if getattr(f, "attname", None):
-            names.add(f.attname)
-        if getattr(f, "related_name", None):
-            names.add(f.related_name)
-    names.add("pk")
+        for extra in (getattr(f, "attname", None), getattr(f, "related_name", None)):
+            if extra:
+                names.add(extra)
     if name in names:
-        raise ValueError(f"The name {name!r} is already a field of this model")
+        raise PathRefused("alias_shadows_field", f"The name {name!r} is already a field of this model")
     return name
 
 

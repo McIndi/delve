@@ -251,14 +251,17 @@ class HardeningTests(OwnerRuleBase):
             self.assertIn("exception", rows[0], text)
             self.assertNotIn("userA", str(rows), text)
 
-    def test_user_relation_alone_still_works(self):
+    def test_owner_is_not_a_searchable_name(self):
         rows = self.run_b("search user__username=userB")
+        self.assertIn("[relation]", rows[0]["exception"])
+        rows = self.run_b("search index=t")
         self.assertEqual([r["text"] for r in rows], ["B-OWN"])
 
     def test_owner_cannot_be_reassigned_with_qs_update(self):
-        for field in (f"user={self.a.pk!r}", f"user_id={self.a.pk!r}", "id='x'"):
+        for field in ("user=1", "user_id=1", "id=1"):
             rows = self.run_b(f"search index=t | qs_update {field}")
             self.assertIn("exception", rows[0], field)
+            self.assertTrue("[relation]" in rows[0]["exception"] or "cannot be changed" in rows[0]["exception"], rows[0]["exception"])
         self.assertEqual(Event.objects.filter(user=self.b).count(), 1)
         self.a_untouched()
 

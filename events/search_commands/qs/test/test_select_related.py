@@ -82,11 +82,19 @@ class SelectRelatedTests(APITestCase):
         """
         query = Query(
             name="test",
-            text="search index=test | qs_select_related user__username user__email | qs_values user__username user__email",
+            text="search index=test | qs_select_related user__username user__email | qs_values host",
             user=self.user,
         )
         results = query.resolve(
             request=MagicMock(user=self.user),
         )
-        self.assertEqual(results[0]['user__username'], "testuser")
-        self.assertEqual(results[0]['user__email'], "testuser@test.com")
+        self.assertEqual(len(results), 10)
+        self.assertNotIn("exception", results[0])
+        # Reading fields through the owner relation is refused by name checks.
+        query = Query(
+            name="test2",
+            text="search index=test | qs_select_related user__username | qs_values user__username",
+            user=self.user,
+        )
+        results = query.resolve(request=MagicMock(user=self.user))
+        self.assertIn("[relation]", results[0]["exception"])
