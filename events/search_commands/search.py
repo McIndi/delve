@@ -23,7 +23,7 @@ from django.http import HttpRequest
 
 from events.validators import MustBeFirst
 from events.util import resolve
-from .util import has_permission_for_model, scope_to_user, resolve_model, validate_lookup_path, SharedReadQuerySet
+from .util import attach_dash_values, has_permission_for_model, scope_to_user, resolve_model, validate_lookup_path, SharedReadQuerySet
 
 
 # from events.models import Event
@@ -303,7 +303,7 @@ def search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], 
 
     if "search" in argv:
         argv.pop(argv.index("search"))
-    args = search.parser.parse_args(argv)
+    args = search.parser.parse_args(attach_dash_values(argv))
     if args.latest and args.latest_by:
         raise ValueError("Cannot specify both --latest and --latest-by")
 

@@ -335,3 +335,26 @@ def ensure_list(data):
         return data
     else:
         raise ValueError(f"Cannot convert {type(data)} to list.")
+
+
+def attach_dash_values(argv, options=("--order-by", "--latest-by")):
+    """Let ``--order-by -created`` mean ``--order-by=-created``.
+
+    argparse reads a value that starts with a dash as a new option. A sort
+    field is never an option, so join the two words before parsing.
+    """
+    out = []
+    pending = None
+    for token in argv:
+        if pending is not None:
+            out.append(f"{pending}={token}" if token.startswith("-") and not token.startswith("--") else pending)
+            if not (token.startswith("-") and not token.startswith("--")):
+                out.append(token)
+            pending = None
+        elif token in options:
+            pending = token
+        else:
+            out.append(token)
+    if pending is not None:
+        out.append(pending)
+    return out

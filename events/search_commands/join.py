@@ -18,6 +18,7 @@ from events.util import resolve
 from .decorators import search_command
 from .qs._util import validate_field_path
 from .util import (
+    attach_dash_values,
     cast,
     has_permission_for_model,
     scope_to_user,
@@ -108,7 +109,7 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
     log.info(f"Received argv: {argv}")
     if "join" in argv:
         argv.pop(argv.index("join"))
-    args = join.parser.parse_args(argv)
+    args = join.parser.parse_args(attach_dash_values(argv))
 
     if not events:
         raise ValueError(f"No events found to join.")

@@ -167,12 +167,23 @@ class RelationPathTests(RelationPathBase):
             self.assertIn("exception", rows[0], text)
 
     def test_own_plain_fields_and_json_keys_still_work(self):
-        for text in ("search index=t", "search host=h --order-by -created",
+        for text in ("search index=t", "search host=h --order-by=-created",
                      "search | qs_filter extracted_fields__foo__gt=1", "search | qs_order_by host",
                      "search | qs_values host text", "search | qs_annotate n=Lower(host) | qs_filter n='h'",
                      "search | qs_aggregate n=Count(id)", "search | qs_filter pk__isnull=False"):
             rows = self.search_as(self.b, text)
-            self.assertNotIn("exception", str(rows)[:200], text)
+            self.assertFalse(any("exception" in r for r in rows), text)
+
+    def test_descending_order_really_sorts_descending(self):
+        for n in range(3):
+            Event.objects.create(index="t", host="h", source="s", sourcetype="text", user=self.b, text=f"B-{n}")
+        asc = [r["created"] for r in self.search_as(self.b, "search index=t --order-by=created")]
+        desc = [r["created"] for r in self.search_as(self.b, "search index=t --order-by=-created")]
+        self.assertEqual(len(desc), 4)
+        self.assertEqual(desc, sorted(desc, reverse=True))
+        self.assertEqual(desc, asc[::-1])
+        spaced = [r["created"] for r in self.search_as(self.b, "search index=t --order-by -created")]
+        self.assertEqual(spaced, desc)
 
     def test_owner_and_relation_names_are_refused_in_both_modes(self):
         for user in (self.b, self.analyst):
