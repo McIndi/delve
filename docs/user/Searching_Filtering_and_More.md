@@ -180,8 +180,8 @@ combination of forms, template tags, and Jinja2 templating makes it easy to
 build powerful interactive dashboards and control panels.
 
 ## send_email Command
-The `send_email` command is not registered in this release, so it cannot be
-used in a search. Use a processor-based alert (`DELVE_PROCESSOR_MAP`) to send
+The `send_email` command exists in the code but is absent from the default
+command registry, so it cannot be used in a search unless you add it yourself. Use a processor-based alert (`DELVE_PROCESSOR_MAP`) to send
 email.
 
 ## make_events Command
