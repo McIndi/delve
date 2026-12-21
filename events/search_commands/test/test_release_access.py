@@ -214,3 +214,102 @@ class UnattendedSearchTests(OwnerRuleBase):
     def test_unattended_query_cannot_run_other_users_saved_query(self):
         Query.objects.create(name="wrap", text="run_query a_saved", user=self.b)
         self.assertNotIn(SECRET, str(run_query("wrap")))
+
+
+class HardeningTests(OwnerRuleBase):
+    def run_b(self, text):
+        r = self.cb.post("/api/query/", {"name": "h", "text": text}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()
+
+    def a_untouched(self):
+        self.event_a.refresh_from_db()
+        self.assertEqual(self.event_a.text, SECRET)
+        self.assertEqual(self.event_a.user_id, self.a.pk)
+
+    def test_raw_sql_function_is_not_available(self):
+        rows = self.run_b("search index=t | qs_annotate x=Func(F('text'), function='LOWER', template='%(function)s(%(expressions)s) || 1')")
+        self.assertIn("exception", rows[0])
+
+    def test_related_paths_to_other_users_are_refused(self):
+        group = Group.objects.get(name="Users")
+        for text in (
+            "search index=t | qs_select_related user__groups",
+            "search index=t | qs_select_related user__groups__user",
+            "search index=t | qs_annotate n=F('user__groups__user__username')",
+            "search index=t | qs_values user__groups__user__username",
+            "search index=t | qs_order_by user__groups__user__password",
+            "search index=t | qs_filter user__groups__user__username=userA",
+            "search user__groups__user__username=userA",
+        ):
+            rows = self.run_b(text)
+            self.assertIn("exception", rows[0], text)
+            self.assertNotIn("userA", str(rows), text)
+
+    def test_user_relation_alone_still_works(self):
+        rows = self.run_b("search user__username=userB")
+        self.assertEqual([r["text"] for r in rows], ["B-OWN"])
+
+    def test_owner_cannot_be_reassigned_with_qs_update(self):
+        for field in (f"user={self.a.pk!r}", f"user_id={self.a.pk!r}", "id='x'"):
+            rows = self.run_b(f"search index=t | qs_update {field}")
+            self.assertIn("exception", rows[0], field)
+        self.assertEqual(Event.objects.filter(user=self.b).count(), 1)
+        self.a_untouched()
+
+    def test_superuser_may_reassign_owner(self):
+        self.b.is_superuser = True
+        self.b.save()
+        c = APIClient(); c.force_authenticate(get_user_model().objects.get(pk=self.b.pk))
+        r = c.post("/api/query/", {"name": "s", "text": f"search index=t | qs_update host='moved'"}, format="json")
+        self.assertEqual(r.status_code, 200)
+
+    def test_rest_cannot_reassign_owner(self):
+        own = Event.objects.get(user=self.b)
+        r = self.cb.patch(f"/api/events/{own.pk}/", {"user": str(self.a.pk), "text": "y"}, format="json")
+        own.refresh_from_db()
+        self.assertEqual(own.user_id, self.b.pk)
+
+    def test_staff_admin_cannot_reassign_or_create_for_others(self):
+        self.b.is_staff = True
+        self.b.save()
+        c = APIClient(); c.force_login(get_user_model().objects.get(pk=self.b.pk))
+        own = Event.objects.get(user=self.b)
+        html = c.get(f"/admin/events/event/{own.pk}/change/").content.decode()
+        self.assertNotIn('name="user"', html)
+        c.post(f"/admin/events/event/{own.pk}/change/",
+               {"user": str(self.a.pk), "index": "t", "host": "h", "source": "s",
+                "sourcetype": "text", "text": "z", "extracted_fields": "{}"})
+        own.refresh_from_db()
+        self.assertEqual(own.user_id, self.b.pk)
+
+    def test_scheduled_name_lookup_with_two_owners_needs_an_owner(self):
+        Query.objects.create(name="shared", text="search index=t", user=self.a)
+        Query.objects.create(name="shared", text="search index=t", user=self.b)
+        with self.assertRaises(ValueError):
+            run_query("shared")
+        rows = run_query("shared", owner="userB")
+        self.assertEqual([r["text"] for r in rows], ["B-OWN"])
+        rows = run_query("shared", owner=str(self.a.pk))
+        self.assertEqual([r["text"] for r in rows], [SECRET])
+        with self.assertRaises(ValueError):
+            run_query("shared", owner="nobody")
+
+    def test_limit_without_order_is_stable(self):
+        for i in range(20):
+            Event.objects.create(index="o", host="h", source="s", sourcetype="text",
+                                 user=self.b, text=f"o-{i:02d}")
+        rows = self.run_b("search index=o --limit 5 --offset 3")
+        self.assertEqual([r["text"] for r in rows], [f"o-{i:02d}" for i in range(3, 8)])
+
+
+class ScheduledAlertTests(OwnerRuleBase):
+    def test_email_command_is_not_a_registered_search_command(self):
+        # Alerts that email are not reachable from a saved query in this release.
+        from django.conf import settings
+        self.assertNotIn("send_email", settings.DELVE_SEARCH_COMMANDS)
+
+    def test_scheduled_query_with_unknown_command_fails_without_data(self):
+        Query.objects.create(name="alert", user=self.b, text="search index=t | send_email x y z")
+        with self.assertRaises(ValueError):
+            run_query("alert")

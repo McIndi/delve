@@ -111,7 +111,6 @@ SUPPORTED_FUNCTIONS = {
     'Value': Value,
     'F': F,
     'Q': Q,
-    'Func': Func,
     'Now': Now,
     'TruncDate': TruncDate,
     'TruncMonth': TruncMonth,

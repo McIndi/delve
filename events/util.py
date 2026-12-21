@@ -41,13 +41,38 @@ def deep_update(d, u, depth=-1):
     return d
 
 
-def run_query(id, **kwargs):
+def run_query(id, owner=None, **kwargs):
+    """Run a saved query without a signed-in user (for example from a schedule).
+
+    The search runs as the query's owner and sees only that owner's data.
+    ``id`` is a query id or name. Give ``owner`` (a user id or username) when
+    several users have a query with the same name. Without ``owner``, a name
+    used by more than one user is refused. Text that is not a saved query has
+    no owner and returns an error instead of data.
+    """
     from events.models import Query
+    from django.contrib.auth import get_user_model
     try:
         query = Query.objects.get(pk=id)
     except (Query.DoesNotExist, django.core.exceptions.ValidationError):
-        # A name can be reused; the most recently changed query wins.
-        query = Query.objects.filter(name=id).order_by("-modified").first()
+        matches = Query.objects.filter(name=id)
+        if owner is not None:
+            U = get_user_model()
+            owner_user = U.objects.filter(username=str(owner)).first()
+            if owner_user is None:
+                try:
+                    owner_user = U.objects.filter(pk=owner).first()
+                except (ValueError, django.core.exceptions.ValidationError):
+                    owner_user = None
+            if owner_user is None:
+                raise ValueError(f"Unknown owner {owner!r}")
+            matches = matches.filter(user=owner_user)
+        elif matches.values("user").distinct().count() > 1:
+            raise ValueError(
+                f"Several users have a query named {id!r}; pass owner=<username>"
+            )
+        # A user can reuse a name; the most recently changed query wins.
+        query = matches.order_by("-modified").first()
         if query is None:
             query = Query(text=id)
     class fake_request:

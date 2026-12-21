@@ -62,6 +62,44 @@ def scope_to_user(queryset, request: HttpRequest):
     return queryset.filter(user=request.user)
 
 
+def assert_owner_joins_only(queryset) -> None:
+    """Refuse a queryset that follows relations beyond the owner row.
+
+    A path such as ``user__groups__user`` would reach rows that belong to
+    other users. The only join allowed is the one to the owner's own row,
+    which the owner filter already pins to the signed-in user.
+    """
+    if not isinstance(queryset, QuerySet):
+        return
+    query = queryset.query
+    if query.is_sliced:
+        query = query.clone()
+        query.clear_limits()
+    compiler = query.get_compiler(using=queryset.db)
+    try:
+        compiler.as_sql()  # builds every join that ordering, values and filters need
+    except Exception:
+        # A query that cannot be compiled cannot run either; still check the
+        # joins built so far.
+        pass
+    owner_table = None
+    try:
+        owner_field = queryset.model._meta.get_field("user")
+        owner_table = owner_field.related_model._meta.db_table
+    except Exception:
+        pass
+    base = queryset.model._meta.db_table
+    for alias, join in compiler.query.alias_map.items():
+        table = getattr(join, "table_name", None)
+        if getattr(join, "join_type", None) is None:  # the base table
+            continue
+        parent = getattr(join, "parent_alias", None)
+        base_alias = compiler.query.get_initial_alias()
+        if table == owner_table and parent == base_alias:
+            continue
+        raise PermissionError("Following relations beyond the owner is not allowed")
+
+
 def resolve_model(path: str):
     """Import a model class from a dotted path, refusing anything else."""
     from django.utils.module_loading import import_string

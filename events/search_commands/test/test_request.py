@@ -189,3 +189,21 @@ def start_listener(redirect_to=None):
     server.hits = 0
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, server.server_address[1]
+
+
+class IPv6SpecialUseTests(APITestCase):
+    def test_special_use_ipv6_ranges_are_blocked(self) -> None:
+        import ipaddress
+        for text in (
+            "fc00::1", "fd12:3456::1", "fe80::1", "fec0::1",
+            "2002:7f00:1::1", "2002:0a00:1::", "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::1",
+            "2001:db8::1", "3fff::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1",
+            "::127.0.0.1", "::10.0.0.1", "::1", "::", "5f00::1", "ff02::1",
+        ):
+            self.assertTrue(is_blocked_ip(ipaddress.ip_address(text)), text)
+
+    def test_public_ipv6_is_not_blocked(self) -> None:
+        import ipaddress
+        for text in ("2606:4700::1111", "2a00:1450:4001::1", "2002:0808:0808::", "64:ff9b::0808:0808"):
+            self.assertFalse(is_blocked_ip(ipaddress.ip_address(text)), text)

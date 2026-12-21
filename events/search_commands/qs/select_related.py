@@ -71,6 +71,19 @@ def select_related(request: HttpRequest, events: QuerySet, argv: List[str], envi
     
     for related_field in args.related_fields:
         log.debug(f"\t{related_field=}")
+        parts = related_field.split("__")
+        if parts[0] != "user":
+            raise PermissionError("Only the user relation can be followed")
+        # Past the owner row only plain fields are allowed; a further relation
+        # (groups, permissions, ...) would reach other users.
+        _model = event_model._meta.get_field("user").related_model
+        for part in parts[1:]:
+            try:
+                _field = _model._meta.get_field(part)
+            except Exception:
+                raise PermissionError("Only the user relation can be followed")
+            if _field.is_relation:
+                raise PermissionError("Only the user relation can be followed")
         base_field = related_field.split('__')[0]  # Handle nested relationships like 'user__username'
         if base_field not in related_fields:
             log.debug(f"\t{base_field=} not in {event_model.__name__}")

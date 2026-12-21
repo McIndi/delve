@@ -23,7 +23,7 @@ from django.http import HttpRequest
 
 from events.validators import MustBeFirst
 from events.util import resolve
-from .util import has_permission_for_model, scope_to_user, resolve_model
+from .util import has_permission_for_model, scope_to_user, resolve_model, assert_owner_joins_only
 
 
 # from events.models import Event
@@ -132,6 +132,8 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
         log.critical(f"FOUND ORDER_BY: {order_by}")
         ret = ret.order_by(*order_by)
 
+    assert_owner_joins_only(ret)
+
     if args.latest_by:
         # ret.order_by("-created", args.latest_by.strip())
         ret = list(ret.values())
@@ -160,6 +162,10 @@ def orm_search(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]
     if args.limit is None:
         pass
     else:
+        if not ret.ordered:
+            # Slicing without an order returns rows in no fixed order.
+            fields = {f.name for f in model._meta.get_fields()}
+            ret = ret.order_by(*(("created", "pk") if "created" in fields else ("pk",)))
         ret = ret[args.offset:args.offset + args.limit]
     return ret
 

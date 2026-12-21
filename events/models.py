@@ -239,6 +239,9 @@ class Query(models.Model):
             try:
                 log.debug(f"Attempting to apply operation: {operation}")
                 matching_events = operation(request, matching_events, argv, context)
+                if isinstance(matching_events, QuerySet):
+                    from events.search_commands.util import assert_owner_joins_only
+                    assert_owner_joins_only(matching_events)
                 log.debug(f"Successfully called operation: {operation}")
             except (Exception, SystemExit) as exception:
                 logging.exception("An unhandled exception occurred.")

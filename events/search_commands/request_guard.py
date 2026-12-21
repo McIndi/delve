@@ -33,6 +33,23 @@ class DestinationNotAllowed(Exception):
     """The destination is not allowed by the request rules."""
 
 
+# Special-use ranges blocked by name, in addition to the standard library's
+# is_global check, so the result does not depend on the Python version.
+_BLOCKED_V6 = tuple(ipaddress.ip_network(n) for n in (
+    "::/96",              # unspecified, loopback, IPv4-compatible
+    "fc00::/7",           # unique local
+    "fe80::/10",          # link local
+    "fec0::/10",          # site local (deprecated)
+    "2001::/23",          # protocol assignments, includes Teredo (2001::/32)
+    "2001:db8::/32",      # documentation
+    "3fff::/20",          # documentation
+    "5f00::/16",          # segment routing SIDs
+    "64:ff9b:1::/48",     # local-use NAT64
+    "100::/64",           # discard only
+    "ff00::/8",           # multicast
+))
+
+
 def _embedded_ipv4(ip: ipaddress.IPv6Address) -> Optional[ipaddress.IPv4Address]:
     if ip.ipv4_mapped:
         return ip.ipv4_mapped
@@ -49,6 +66,8 @@ def is_blocked_ip(ip) -> bool:
         inner = _embedded_ipv4(ip)
         if inner is not None:
             return is_blocked_ip(inner)
+        if any(ip in net for net in _BLOCKED_V6):
+            return True
     return (not ip.is_global) or ip.is_multicast
 
 

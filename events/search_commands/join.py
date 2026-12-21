@@ -21,6 +21,7 @@ from .util import (
     has_permission_for_model,
     scope_to_user,
     resolve_model,
+    assert_owner_joins_only,
 )
 
 parser = argparse.ArgumentParser(
@@ -161,6 +162,7 @@ def join(request: HttpRequest, events: Union[QuerySet, List[Dict[str, Any]]], ar
         log.critical(f"FOUND ORDER_BY: {order_by}")
         ret = ret.order_by(*order_by)
 
+    assert_owner_joins_only(ret)
     left = events
     right = list(ret.values())
     left_field, right_field = args.fields.split(",")

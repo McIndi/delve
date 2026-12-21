@@ -21,6 +21,17 @@ class OwnRowsAdminMixin:
             return qs
         return qs.filter(user=request.user)
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if not request.user.is_superuser and "user" not in fields:
+            fields.append("user")
+        return fields
+
+    def save_model(self, request, obj, form, change):
+        if not request.user.is_superuser:
+            obj.user = request.user
+        super().save_model(request, obj, form, change)
+
 
 @admin.register(FileUpload)
 class FileUploadAdmin(OwnRowsAdminMixin, admin.ModelAdmin):

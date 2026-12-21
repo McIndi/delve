@@ -58,4 +58,8 @@ def update(request: HttpRequest, events: QuerySet, argv: List[str], environment:
     log.debug(f"Parsed expressions: {parsed_expressions}")
     positional_args, keyword_args = generate_keyword_args(parsed_expressions)
     log.debug(f"Generated positional_args: {positional_args}, keyword_args: {keyword_args}")
+    if not request.user.is_superuser:
+        protected = {"user", "user_id", "id", "pk"}
+        if protected & {k.split("__")[0] for k in keyword_args}:
+            raise PermissionError("The owner and id fields cannot be changed")
     return events.update(**keyword_args)
