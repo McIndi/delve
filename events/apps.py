@@ -14,3 +14,28 @@ class EventsConfig(AppConfig):
             validate_global_context,
             create_global_context,
         )
+
+        from django.db.models.signals import post_migrate
+        post_migrate.connect(create_request_permission, sender=self)
+
+
+def create_request_permission(sender, **kwargs):
+    """Create the permission that gates the request search command.
+
+    It is granted to no default group. Admins assign it on purpose.
+    """
+    from django.contrib.auth.models import Permission
+    from django.contrib.contenttypes.models import ContentType
+    from django.apps import apps
+
+    using = kwargs.get("using", "default")
+    try:
+        event = apps.get_model("events", "Event")
+    except LookupError:
+        return
+    content_type = ContentType.objects.db_manager(using).get_for_model(event)
+    Permission.objects.using(using).get_or_create(
+        content_type=content_type,
+        codename="use_request_command",
+        defaults={"name": "Can use the request search command"},
+    )

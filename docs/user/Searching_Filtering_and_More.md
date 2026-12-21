@@ -8,7 +8,7 @@ Data source commands are used to pull data into your results. These commands ret
 ### Example Commands
 
 - `search`: Retrieve data through Delve, including the models of registered apps.
-- `request`: Perform an HTTP request and return the data.
+- `request`: Perform an HTTP request and return the data. It needs the `events.use_request_command` permission, and only reaches public addresses unless an admin allows more (see the admin Configuration page).
 - `read_file`: Retrieve data from an uploaded file.
 
 ## Queryset Transformations
@@ -123,6 +123,7 @@ search --index default text__icontains="error"
 
 # Perform an HTTP request and return the data
 request GET https://api.example.com/data
+# (needs the "Can use the request search command" permission)
 
 # Retrieve data from an uploaded file
 read_file example.xml
