@@ -90,6 +90,11 @@ _FAMILIES = {
     # Microsoft Visual C++ Redistributable DLLs (vcruntime140, msvcp140). Never
     # ship them alone or modified.
     "msvc": ["Microsoft Software License Terms"],
+    # Grant, 2026-12-23: components of the bundled Python runtime. Texts are in the notices.
+    "bzip2": ["bzip2-1.0.6"],
+    "public-domain": ["Public Domain"],
+    "x11": ["X11", "HPND-sell-variant"],
+    "ftl": ["FTL"],
 }
 # Policy: needs a review entry even though the licence is understood.
 _REVIEW_FAMILIES = {
@@ -177,22 +182,14 @@ PROVISIONAL: dict[tuple[str, str, str], str] = {
 
 _NOT_NAMED = "The policy does not name this licence. Component of python-build-standalone in the release zips."
 for _name, _why in {
-    "bzip2": "bzip2-1.0.6 (BSD-style, own name)",
-    "sqlite": "public domain dedication, no SPDX id",
-    "ncurses": "X11 (MIT-style)",
-    "freetype": "FTL (BSD-style with credit clause; upstream also offers GPL-2.0)",
-    "fontconfig": "HPND-sell-variant (MIT-style)",
-    "libX11": "X11 (MIT-style)",
-    "libXau": "HPND-sell-variant (MIT-style)",
-    "libXft": "HPND-sell-variant (MIT-style)",
-    "libXrender": "HPND-sell-variant (MIT-style)",
-    "libxcb": "X11 (MIT-style)",
     "berkeley-db": (
-        "Sleepycat-style. Clause 3 asks that source for software using DB be "
-        "available. Linked into the dbm module on Linux. This one needs a real decision."
+        "Sleepycat licence, clause 3 (source for software that uses DB must be available). "
+        "Grant, 2026-12-23: blocks a CLOSED build, the AGPL release may keep it. Linked into the "
+        "_dbm module of the Linux runtime. A closed build must run bootstrap.py all --strip-dbm. "
+        "No closed-build workflow exists yet"
     ),
 }.items():
-    PROVISIONAL[("vendored", _name.lower(), "pbs-20261215")] = f"{_why}. {_NOT_NAMED}"
+    PROVISIONAL[("vendored", _name.lower(), "pbs-20261215")] = _why
 
 # Facts nobody has proven yet. Each becomes a line "OPEN: <component>: <missing fact>" in
 # THIRD_PARTY_NOTICES.md. PROVISIONAL entries become OPEN lines too. The release
@@ -201,21 +198,9 @@ for _name, _why in {
 OPEN_NOTES: list[tuple[str, str]] = [
     (
         "psycopg2-binary libcrypt (Linux)",
-        "origin (glibc or libxcrypt) and exact source version are not stated in the wheel, "
-        "so the LGPL source link is not proven",
-    ),
-    (
-        "psycopg2-binary Cyrus SASL libsasl2 (Linux)",
-        "licence is BSD-style (CMU) and the policy has no rule for it",
-    ),
-    (
-        "psycopg2-binary libselinux (Linux)",
-        "licence is public domain and the policy has no rule for it",
-    ),
-    (
-        "python-build-standalone",
-        "bootstrap.py downloads the latest release at build time. The SBOM records release 20261215, "
-        "so the vendored entries match the build only if the build uses that release",
+        "Grant says it is libxcrypt (LGPL-2.1-or-later), but the wheel names the file libcrypt-bc2db45e.so.1 "
+        "(soname only, no version, no version string inside), so the libxcrypt release tag for the LGPL "
+        "source link cannot be pinned. Blocks a CLOSED build",
     ),
 ]
 
@@ -251,15 +236,15 @@ NATIVE_BUNDLERS: dict[str, list[tuple[str, str, str]]] = {
         (
             "libcrypt (Linux)", "LGPL-2.1-or-later",
             "LGPL: separate shared library, unmodified, replaceable. Text: LGPL-2.1 below. "
-            "Source link: see the OPEN line below.",
+            "libxcrypt per Grant, 2026-12-23. Source link: see the OPEN line below. https://github.com/besser82/libxcrypt",
         ),
         (
             "Cyrus SASL: libsasl2 (Linux)", "BSD-style (CMU)",
-            "https://www.cyrusimap.org/sasl/ (see the OPEN line below)",
+            "allowed by Grant, 2026-12-23; text below. https://www.cyrusimap.org/sasl/",
         ),
         (
             "libselinux (Linux)", "public domain",
-            "https://github.com/SELinuxProject/selinux (see the OPEN line below)",
+            "allowed by Grant, 2026-12-23; text below. https://github.com/SELinuxProject/selinux",
         ),
     ],
 }
@@ -496,7 +481,7 @@ def check_distributions(dists, warnings: list[str] | None = None) -> list[str]:
         reviewed = _key(name, version) in REVIEWED_PACKAGES
         prov = PROVISIONAL.get(("python", name.lower(), version))
         if prov and warnings is not None:
-            warnings.append(f"{label}: PROVISIONAL, awaiting Grant: {prov}")
+            warnings.append(f"{label}: PROVISIONAL (OPEN line in the notices): {prov}")
         usable, texts, has_expr = declarations(dist)
         problems += _judge(label, usable, texts, has_expr, "", reviewed, prov)
         # A bundled LGPL library always needs a review entry on the bundling package.
@@ -523,7 +508,7 @@ def check_npm_lock(path: Path, warnings: list[str] | None = None) -> list[str]:
         reviewed = _key(name, version) in REVIEWED_NPM
         prov = PROVISIONAL.get(("npm", name.lower(), version))
         if prov and warnings is not None:
-            warnings.append(f"{label}: PROVISIONAL, awaiting Grant: {prov}")
+            warnings.append(f"{label}: PROVISIONAL (OPEN line in the notices): {prov}")
         problems += _judge(label, decls, [], bool(decls), "", reviewed, prov)
     return sorted(set(problems))
 
@@ -542,7 +527,7 @@ def check_vendored(path: Path, warnings: list[str] | None = None) -> list[str]:
         reviewed = _key(name, version) in REVIEWED_VENDORED
         prov = PROVISIONAL.get(("vendored", name.lower(), version))
         if prov and warnings is not None:
-            warnings.append(f"{label}: PROVISIONAL, awaiting Grant: {prov}")
+            warnings.append(f"{label}: PROVISIONAL (OPEN line in the notices): {prov}")
         problems += _judge(label, decls, [], bool(decls), "", reviewed, prov)
     return sorted(set(problems))
 

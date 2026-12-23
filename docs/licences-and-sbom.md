@@ -80,5 +80,9 @@ Wheels that bundle another project's shared libraries (a `*.libs/` or `.dylibs/`
 ## Scope and limits
 
 * The Python check reads package metadata and wheel file lists. It cannot see a library linked statically into a wheel, so `NATIVE_BUNDLERS` names those.
-* The release zips bundle python-build-standalone. `bootstrap.py` downloads its latest release at build time. `sbom/vendored.cdx.json` records the release audited (`20261215`). Pin the release in `bootstrap.py` if you need the SBOM to match the build exactly.
+* The release zips bundle python-build-standalone, pinned in `python-runtime.lock.json` (release tag, exact file name and SHA-256 per platform). `bootstrap.py` downloads exactly those files and fails the build on a hash mismatch. To update the runtime, copy new names and hashes from the release `SHA256SUMS`, update `sbom/vendored.cdx.json`, and rebuild the notices.
 * Some Bootswatch themes import web fonts from `fonts.googleapis.com` when a user opens Delve. Those fonts are not shipped.
+
+## Berkeley DB and closed builds
+
+The Linux Python runtime links Berkeley DB (Sleepycat licence, clause 3) into the `_dbm` extension module. Delve imports neither `dbm` nor `shelve` (a test checks the repo). The free AGPL release may keep `_dbm`. A closed build must not: run `python bootstrap.py all --strip-dbm ...`. It removes `_dbm` from the runtime and fails the build if any `_dbm*` file is left. Windows runtimes have no `_dbm`. The OPEN line for Berkeley DB stays until a closed-build workflow exists and uses that flag. For such a build, also drop the `berkeley-db` entry from the SBOM.

@@ -55,53 +55,54 @@ class TestBootstrap(unittest.TestCase):
         self.assertTrue("Would download" in result.stdout or result.stderr)
 
 
-    def test_parse_cpython_asset_version_rejects_prereleases(self):
-        prerelease_assets = [
-            "cpython-3.14.0a5+20250212-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-            "cpython-3.14.0b2+20250212-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-            "cpython-3.14.0rc3+20250212-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-        ]
+    def test_runtime_pin_names_exact_files_and_hashes(self):
+        for plat in ("windows", "linux"):
+            pin = bootstrap.load_runtime_pin(plat)
+            self.assertEqual(pin["release_tag"], "20261215")
+            self.assertIn("20261215", pin["name"])
+            self.assertIn(pin["release_tag"], pin["url"])
+            self.assertRegex(pin["sha256"], r"^[0-9a-f]{64}$")
 
-        for asset_name in prerelease_assets:
-            with self.subTest(asset_name=asset_name):
-                self.assertIsNone(bootstrap.parse_cpython_asset_version(asset_name))
+    def test_runtime_pin_rejects_unpinned_platform(self):
+        with self.assertRaises(RuntimeError):
+            bootstrap.load_runtime_pin("darwin")
 
+    def test_sha256_mismatch_fails_the_build_and_deletes_the_file(self):
+        bad = self.tmp_path / "runtime.tar.gz"
+        bad.write_bytes(b"not the pinned runtime")
+        with self.assertRaises(SystemExit) as ctx:
+            bootstrap.verify_sha256(bad, "0" * 64)
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertFalse(bad.exists())
 
-    def test_select_python_release_asset_prefers_latest_stable(self):
-        release_names = [
-            "cpython-3.13.2+20250101-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-            "cpython-3.13.3rc1+20250115-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-            "cpython-3.13.3+20250120-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-            "cpython-3.13.4a1+20250125-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-        ]
+    def test_sha256_match_passes(self):
+        good = self.tmp_path / "runtime.tar.gz"
+        good.write_bytes(b"data")
+        import hashlib
+        bootstrap.verify_sha256(good, hashlib.sha256(b"data").hexdigest())
+        self.assertTrue(good.exists())
 
-        selected_asset = bootstrap.select_python_release_asset(
-            release_names,
-            "windows-msvc",
-        )
+    def test_strip_dbm_removes_the_module_and_verifies(self):
+        dyn = self.tmp_path / "python" / "lib" / "python3.14" / "lib-dynload"
+        dyn.mkdir(parents=True)
+        (dyn / "_dbm.cpython-314-x86_64-linux-gnu.so").write_bytes(b"x")
+        (dyn / "_sqlite3.cpython-314-x86_64-linux-gnu.so").write_bytes(b"x")
+        with self.assertRaises(SystemExit):
+            bootstrap.verify_dbm_gone(self.tmp_path / "python")
+        removed = bootstrap.strip_dbm(self.tmp_path / "python")
+        self.assertEqual([p.name for p in removed], ["_dbm.cpython-314-x86_64-linux-gnu.so"])
+        bootstrap.verify_dbm_gone(self.tmp_path / "python")
+        self.assertTrue((dyn / "_sqlite3.cpython-314-x86_64-linux-gnu.so").exists())
 
-        self.assertEqual(
-            selected_asset,
-            "cpython-3.13.3+20250120-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-        )
-
-
-    def test_select_python_release_asset_excludes_freethreaded(self):
-        release_names = [
-            "cpython-3.13.13+20250610-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-            "cpython-3.13.14+20250623-x86_64-pc-windows-msvc-freethreaded-install_only_stripped.tar.gz",
-            "cpython-3.13.12+20250520-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-        ]
-
-        selected_asset = bootstrap.select_python_release_asset(
-            release_names,
-            "windows-msvc",
-        )
-
-        self.assertEqual(
-            selected_asset,
-            "cpython-3.13.13+20250610-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-        )
+    def test_delve_does_not_import_dbm_or_shelve(self):
+        import re
+        root = pathlib.Path(bootstrap.__file__).parent
+        pattern = re.compile(r"^\s*(?:import|from)\s+(?:dbm|shelve|_dbm)\b", re.M)
+        skip = {".git", "node_modules", "build", "dist", "staticfiles", ".venv", ".venv-lic", ".sbom-tools", ".sbom-tools-local"}
+        for path in root.rglob("*.py"):
+            if skip & set(path.relative_to(root).parts):
+                continue
+            self.assertIsNone(pattern.search(path.read_text(encoding="utf-8", errors="ignore")), str(path))
 
 
     def test_extract_python_dry_run(self):
@@ -217,6 +218,8 @@ class TestBootstrap(unittest.TestCase):
             "--stage-dest-root", str(tmp / "build" / "assemble"),
             "--package-assemble-dir", str(tmp / "build" / "assemble"),
             "--package-dist-dir", str(tmp / "dist"),
+            "--sbom-cyclonedx-py", str(tmp / "cyclonedx-py"),
+            "--strip-dbm",
         ])
         self.assertEqual(result.returncode, 0)
         self.assertTrue("Dry run" in result.stdout or result.stderr)

@@ -91,6 +91,8 @@ jobs:
           npm ci --prefix tools/sbom-npm
       - name: Test the licence checker
         run: python -m unittest discover -s tools -p "test_*.py"
+      - name: Test bootstrap (runtime pin, hash check, _dbm strip)
+        run: python -m unittest test-bootstrap
       - name: Check licences
         run: python tools/check_licenses.py
       - name: Build the SBOM

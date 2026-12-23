@@ -1,0 +1,16 @@
+{
+  "_comment": "Pinned python-build-standalone runtime for the release zips. bootstrap.py downloads exactly these files and fails when the SHA-256 differs. Hashes match the release's SHA256SUMS. To update: pick a release, copy the file names and hashes from its SHA256SUMS, update sbom/vendored.cdx.json and rebuild the notices.",
+  "release_tag": "20261215",
+  "release_url": "https://github.com/astral-sh/python-build-standalone/releases/tag/20261215",
+  "python_version": "3.14.11",
+  "files": {
+    "windows": {
+      "name": "cpython-3.14.11+20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "sha256": "2f672c11688b2da2978d8cdad544ae6b8260e015a913f0890b57855da0d7a69d"
+    },
+    "linux": {
+      "name": "cpython-3.14.11+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "sha256": "af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19"
+    }
+  }
+}

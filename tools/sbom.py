@@ -46,6 +46,19 @@ LICENCE_TEXTS = [
     ("LGPL-3.0.txt", "GNU LGPL 3.0 (psycopg2)"),
     ("psycopg2-LICENSE.txt", "psycopg2 licence notice and OpenSSL exception"),
     ("requests-NOTICE.txt", "requests 2.34.2 NOTICE (Apache-2.0)"),
+    ("bzip2.txt", "bzip2 licence (bundled Python runtime)"),
+    ("sqlite.txt", "SQLite public domain statement (bundled Python runtime)"),
+    ("ncurses.txt", "ncurses licence (bundled Python runtime, Linux)"),
+    ("freetype.txt", "FreeType Project License, FTL (bundled Python runtime, Linux)"),
+    ("fontconfig.txt", "fontconfig licence (bundled Python runtime, Linux)"),
+    ("libX11.txt", "libX11 licence (bundled Python runtime, Linux)"),
+    ("libXau.txt", "libXau licence (bundled Python runtime, Linux)"),
+    ("libXft.txt", "libXft licence (bundled Python runtime, Linux)"),
+    ("libXrender.txt", "libXrender licence (bundled Python runtime, Linux)"),
+    ("libxcb.txt", "libxcb licence (bundled Python runtime, Linux)"),
+    ("libtommath.txt", "libtommath, Unlicense (bundled Tcl, Windows)"),
+    ("cyrus-sasl.txt", "Cyrus SASL licence (libsasl2 in psycopg2-binary, Linux)"),
+    ("libselinux.txt", "libselinux public domain statement (psycopg2-binary, Linux)"),
 ]
 
 
@@ -261,7 +274,7 @@ def render(components: list[dict]) -> str:
     for component, fact in chk.OPEN_NOTES:
         out.append(f"* OPEN: {component}: {fact}")
     for (kind, name, version), why in sorted(chk.PROVISIONAL.items()):
-        out.append(f"* OPEN: {kind} {name} {version}: policy ruling missing. {why}")
+        out.append(f"* OPEN: {kind} {name} {version}: {why}")
     out.append("")
 
     out += ["## Licence texts", "",
@@ -271,6 +284,7 @@ def render(components: list[dict]) -> str:
         out += [f"### {title}", "", "```text", body, "```", ""]
 
     out += ["## Attribution", "",
+            "* Portions of this software are copyright The FreeType Project (www.freetype.org). All rights reserved.",
             "* Bootswatch themes: Copyright 2012-2024 Thomas Park, MIT. They include Bootstrap, Copyright the Bootstrap Authors, MIT.",
             "* Apache-2.0 packages: requests 2.34.2 ships a NOTICE file, copied under Licence texts. No other Python package",
             "  in the lock and no npm package in the web bundle ships a NOTICE file. When a version changes, look again.",

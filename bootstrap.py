@@ -69,44 +69,57 @@ def get_file_sha256(p):
     return sha256.hexdigest()
 
 
-def parse_cpython_asset_version(asset_name: str) -> Optional[Tuple[int, int, int]]:
-    """Return a stable CPython version tuple from an asset name.
+RUNTIME_LOCK = __here__ / "python-runtime.lock.json"
 
-    Pre-release assets such as alpha, beta, and release candidate builds are
-    rejected by returning ``None``.
+
+def load_runtime_pin(plat: str, lock_path: pathlib.Path = RUNTIME_LOCK) -> dict:
+    """Return {"release_tag", "name", "sha256", "url"} for a platform from the runtime lock."""
+    import json
+    from urllib.parse import quote
+
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    entry = lock["files"].get(plat)
+    if not entry:
+        raise RuntimeError(f"No pinned Python runtime for platform {plat!r} in {lock_path.name}")
+    tag = lock["release_tag"]
+    return {
+        "release_tag": tag,
+        "name": entry["name"],
+        "sha256": entry["sha256"].lower(),
+        "url": f"https://github.com/astral-sh/python-build-standalone/releases/download/{tag}/{quote(entry['name'])}",
+    }
+
+
+def verify_sha256(path: pathlib.Path, expected: str) -> None:
+    """Exit the build when the file hash differs from the pinned one. The bad file is deleted."""
+    actual = get_file_sha256(path)
+    if actual.lower() != expected.lower():
+        path.unlink(missing_ok=True)
+        logging.error(f"Checksum mismatch for {path.name}: pinned {expected}, got {actual}")
+        sys.exit(1)
+
+
+def strip_dbm(python_dir: pathlib.Path) -> list:
+    """Remove the _dbm extension module from a Linux runtime and return what was removed.
+
+    python-build-standalone links Berkeley DB (Sleepycat licence, clause 3) into _dbm.
+    A closed build must not ship it. Delve imports neither dbm nor shelve. Windows
+    runtimes have no _dbm. libdb is linked statically, so there is no separate file.
     """
-    match = re.search(
-        r'cpython-(?P<version>\d+\.\d+\.\d+)(?P<suffix>[A-Za-z]+\d+)?(?=[^0-9A-Za-z]|$)',
-        asset_name,
-    )
-    if not match or match.group('suffix'):
-        return None
-    return tuple(int(part) for part in match.group('version').split('.'))
+    removed = []
+    for path in sorted(python_dir.glob("lib/python3*/lib-dynload/_dbm*")):
+        path.unlink()
+        removed.append(path)
+    return removed
 
 
-def select_python_release_asset(
-    release_names: Sequence[str],
-    platform_tag: str,
-    architecture: str = 'x86_64',
-) -> Optional[str]:
-    """Select the newest stable standalone CPython asset for a platform."""
-    matching_assets = [
-        name for name in release_names
-        if 'install_only_stripped' in name
-        and platform_tag in name
-        and architecture in name
-        and 'freethreaded' not in name
-    ]
-    stable_assets = [
-        (name, version)
-        for name in matching_assets
-        for version in [parse_cpython_asset_version(name)]
-        if version is not None
-    ]
-    stable_assets.sort(key=lambda item: item[1], reverse=True)
-    if not stable_assets:
-        return None
-    return stable_assets[0][0]
+def verify_dbm_gone(python_dir: pathlib.Path) -> None:
+    """Exit the build if any _dbm extension module is still in the runtime."""
+    left = list(python_dir.rglob("_dbm*"))
+    if left:
+        logging.error(f"_dbm is still in the runtime: {[str(p) for p in left]}")
+        sys.exit(1)
+
 
 # --- Subcommand Implementations ---
 def clean(args):
@@ -150,79 +163,28 @@ def clean(args):
 
 
 def download_python(args):
-    """Download the latest non-rc Python standalone for the current platform."""
+    """Download the pinned python-build-standalone runtime (python-runtime.lock.json) and verify its SHA-256."""
 
-    plat, plat_str = get_platform()
+    plat, _ = get_platform()
     target_dir = args.target_dir.resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
+    pin = load_runtime_pin(plat)
     if args.dry_run:
         logging.info(
-            "Dry run: Would download the latest stable Python standalone "
-            f"release and SHA256SUMS to {target_dir}"
+            f"Dry run: Would download pinned {pin['name']} (release {pin['release_tag']}, "
+            f"SHA-256 {pin['sha256']}) to {target_dir}"
         )
         return
 
     import requests
 
-    latest_release_url = "https://raw.githubusercontent.com/astral-sh/python-build-standalone/latest-release/latest-release.json"
-    logging.debug(f"Fetching latest release tag from: {latest_release_url}")
-    tag = requests.get(latest_release_url).json()["tag"]
-    logging.debug(f"Latest release tag: {tag}")
-    github_api_url = f"https://api.github.com/repos/astral-sh/python-build-standalone/releases/tags/{tag}"
-    logging.debug(f"Fetching release assets from: {github_api_url}")
-    headers = {
-        'X-GitHub-Api-Version': '2022-11-28',
-        'Accept': 'application/vnd.github+json'
-    }
-    assets = requests.get(github_api_url, headers=headers).json()["assets"]
-    release_names = [a["name"] for a in assets]
-    logging.debug(f"Release asset names: {release_names}")
-    release_file = select_python_release_asset(release_names, plat_str)
-    logging.debug(f"Selected stable release asset: {release_file}")
-    if not release_file:
-        logging.error(f"No suitable release found for platform: {plat}")
-        sys.exit(1)
-    hash_file = "SHA256SUMS"
-    def asset_url(name):
-        for a in assets:
-            if a["name"] == name:
-                return a["url"]
-        return None
-    hash_file_url = asset_url(hash_file)
-    release_file_url = asset_url(release_file)
-    logging.debug(f"Release file URL: {release_file_url}")
-    logging.debug(f"Hash file URL: {hash_file_url}")
-    asset_headers = {
-        'X-GitHub-Api-Version': '2022-11-28',
-        'Accept': 'application/octet-stream'
-    }
-    hash_file_path = target_dir.joinpath(hash_file)
-    release_file_path = target_dir.joinpath(release_file)
-    logging.debug(f"Local hash file path: {hash_file_path}")
-    logging.debug(f"Local release file path: {release_file_path}")
-    with open(hash_file_path, "wb") as fp:
-        fp.write(requests.get(hash_file_url, headers=asset_headers).content)
-    with open(release_file_path, "wb") as fp:
-        fp.write(requests.get(release_file_url, headers=asset_headers).content)
-    logging.info(f"Downloaded {release_file} and {hash_file} to {target_dir}")
-
-    # Checksum verification
-
-    hash_hex = None
-    for line in hash_file_path.read_text().splitlines():
-        if release_file in line:
-            hash_hex = line.split()[0]
-            break
-    if not hash_hex:
-        logging.error(f"Could not find hash for {release_file} in {hash_file}")
-        sys.exit(1)
-    actual_hash = get_file_sha256(release_file_path)
-    logging.debug(f"Expected hash: {hash_hex}")
-    logging.debug(f"Actual hash:   {actual_hash}")
-    if hash_hex != actual_hash:
-        logging.error(f"Checksum mismatch for {release_file}: expected {hash_hex}, got {actual_hash}")
-        sys.exit(1)
-    logging.info(f"Checksum verified for {release_file}")
+    release_file_path = target_dir / pin["name"]
+    logging.debug(f"Downloading {pin['url']}")
+    response = requests.get(pin["url"])
+    response.raise_for_status()
+    release_file_path.write_bytes(response.content)
+    verify_sha256(release_file_path, pin["sha256"])
+    logging.info(f"Downloaded {pin['name']} to {target_dir}; SHA-256 matches the pin")
 
 
 def extract_python(args):
@@ -246,6 +208,17 @@ def extract_python(args):
         return
     shutil.unpack_archive(str(tarball), str(assemble_dir))
     logging.info(f"Extracted {tarball} to {assemble_dir}")
+
+
+def strip_dbm_step(args):
+    """Subcommand: remove _dbm from the extracted runtime and prove it is gone (closed builds)."""
+    python_dir = args.assemble_dir.resolve() / "python"
+    if args.dry_run:
+        logging.info(f"Dry run: Would remove _dbm from {python_dir} and verify")
+        return
+    removed = strip_dbm(python_dir)
+    verify_dbm_gone(python_dir)
+    logging.info(f"Stripped _dbm: removed {[p.name for p in removed] or 'nothing (no _dbm in this runtime)'}")
 
 
 def run_pip_install(args):
@@ -486,6 +459,10 @@ def run_all(args):
     )
     extract_python(extract_args)
 
+    if args.strip_dbm:
+        logging.info("Starting strip _dbm step (closed build)")
+        strip_dbm_step(argparse.Namespace(assemble_dir=args.extract_assemble_dir, dry_run=args.dry_run))
+
     logging.info("Starting pip install step")
     pip_args = argparse.Namespace(
         python_executable=args.pip_python_executable,
@@ -610,6 +587,11 @@ def main():
     stage_parser.set_defaults(func=stage_for_package)
 
     # package
+    # strip_dbm
+    strip_parser = subparsers.add_parser("strip_dbm", help="Remove _dbm (Berkeley DB) from the extracted Python runtime and verify")
+    strip_parser.add_argument("--assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble", help="Where Python was extracted")
+    strip_parser.set_defaults(func=strip_dbm_step)
+
     # sbom
     sbom_parser = subparsers.add_parser("sbom", help="Check licences and build the SBOM from the assembled Python")
     sbom_parser.add_argument("--assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble", help="Assembled release tree")
@@ -660,6 +642,7 @@ def main():
     all_parser.add_argument("--package-assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble", help="Directory to package")
     all_parser.add_argument("--package-dist-dir", type=pathlib.Path, default=__here__/"dist", help="Where to put the zip")
     all_parser.add_argument("--package-output", type=pathlib.Path, help="Output zip file name")
+    all_parser.add_argument("--strip-dbm", action="store_true", help="Closed build: remove the _dbm extension module (Berkeley DB, Sleepycat licence) from the Python runtime and verify")
     # sbom args
     all_parser.add_argument("--sbom-cyclonedx-py", type=pathlib.Path, required=True, help="Path to the pinned cyclonedx-py (see docs/licences-and-sbom.md)")
     all_parser.set_defaults(func=run_all)

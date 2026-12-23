@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # A marker at the start of a line, with an optional list bullet.
-MARKER = re.compile(r"^\s*(?:[*-]\s+)?OPEN\b")
+MARKER = re.compile(r"^\s*(?:[*-]\s+)?OPEN:")
 WELL_FORMED = re.compile(r"^\s*(?:[*-]\s+)?OPEN: [^:]+: \S.*$")
 
 

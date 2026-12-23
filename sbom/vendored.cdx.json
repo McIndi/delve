@@ -55,7 +55,7 @@
       "bom-ref": "vendored/python-build-standalone@20261215",
       "name": "python-build-standalone",
       "version": "20261215",
-      "description": "Build scripts and patches that produce the CPython runtime in the release zips. The zips contain its output, not its source files. Release tag is the one audited. bootstrap.py downloads the latest release at build time.",
+      "description": "Build scripts and patches that produce the CPython runtime in the release zips. The zips contain its output, not its source files. The build is pinned to release 20261215 by python-runtime.lock.json (file name and SHA-256).",
       "licenses": [
         {
           "license": {
@@ -92,7 +92,7 @@
       "bom-ref": "vendored/cpython@3.14.11",
       "name": "cpython",
       "version": "3.14.11",
-      "description": "CPython interpreter and standard library in the release zips. Documentation code samples are also 0BSD. Version audited. The build takes the newest stable asset.",
+      "description": "CPython 3.14.11 interpreter and standard library in the release zips, from the pinned python-build-standalone 20261215 archive. Documentation code samples are also 0BSD.",
       "licenses": [
         {
           "license": {
@@ -563,7 +563,7 @@
       "bom-ref": "vendored/libtommath@unknown",
       "name": "libtommath",
       "version": "unknown",
-      "description": "libtommath, linked by the Windows Tcl build (libtommath in the extension link list). python-build-standalone ships no licence file for it. libtommath upstream is public domain or Unlicense. NOT confirmed from the PBS licence files.",
+      "description": "libtommath, linked by the Windows Tcl build (libtommath in the extension link list). python-build-standalone ships no licence file for it. libtommath upstream is Unlicense (public domain). Grant ruled it allowed on 2026-12-23: upstream text is in THIRD_PARTY_NOTICES.md.",
       "licenses": [
         {
           "license": {
@@ -596,10 +596,6 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
-        },
-        {
-          "name": "delve:unconfirmed",
-          "value": "licence taken from libtommath upstream, not from a PBS file"
         }
       ]
     },
@@ -641,7 +637,7 @@
       "bom-ref": "vendored/bzip2@pbs-20261215",
       "name": "bzip2",
       "version": "pbs-20261215",
-      "description": "bzip2 for the bz2 module. BSD-style licence with its own name. Not named in the policy.",
+      "description": "bzip2 for the bz2 module. BSD-style licence with its own name.",
       "licenses": [
         {
           "license": {
@@ -682,7 +678,7 @@
       "bom-ref": "vendored/sqlite@pbs-20261215",
       "name": "sqlite",
       "version": "pbs-20261215",
-      "description": "SQLite for sqlite3. Public domain dedication, no SPDX id. Not named in the policy.",
+      "description": "SQLite for sqlite3. Public domain dedication, no SPDX id.",
       "licenses": [
         {
           "license": {
@@ -723,7 +719,7 @@
       "bom-ref": "vendored/ncurses@pbs-20261215",
       "name": "ncurses",
       "version": "pbs-20261215",
-      "description": "ncurses (ncursesw, panelw) for curses. MIT-style X11 licence. Not named in the policy. SPDX id chosen from the licence text, confirm.",
+      "description": "ncurses (ncursesw, panelw) for curses. MIT-style X11 licence. SPDX id chosen from the licence text, confirm.",
       "licenses": [
         {
           "license": {
@@ -805,7 +801,7 @@
       "bom-ref": "vendored/freetype@pbs-20261215",
       "name": "freetype",
       "version": "pbs-20261215",
-      "description": "FreeType for tkinter fonts (Linux). FreeType Project Licence, a BSD-style licence with a credit clause. Upstream also offers GPL-2.0. Not named in the policy.",
+      "description": "FreeType for tkinter fonts (Linux). FreeType Project Licence, a BSD-style licence with a credit clause. Upstream also offers GPL-2.0.",
       "licenses": [
         {
           "license": {
@@ -846,7 +842,7 @@
       "bom-ref": "vendored/fontconfig@pbs-20261215",
       "name": "fontconfig",
       "version": "pbs-20261215",
-      "description": "fontconfig for tkinter (Linux). MIT-style permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "description": "fontconfig for tkinter (Linux). MIT-style permission notice.",
       "licenses": [
         {
           "license": {
@@ -887,7 +883,7 @@
       "bom-ref": "vendored/libX11@pbs-20261215",
       "name": "libX11",
       "version": "pbs-20261215",
-      "description": "libX11 for tkinter (Linux). X.Org permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "description": "libX11 for tkinter (Linux). X.Org permission notice.",
       "licenses": [
         {
           "license": {
@@ -928,7 +924,7 @@
       "bom-ref": "vendored/libXau@pbs-20261215",
       "name": "libXau",
       "version": "pbs-20261215",
-      "description": "libXau for tkinter (Linux). X.Org permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "description": "libXau for tkinter (Linux). X.Org permission notice.",
       "licenses": [
         {
           "license": {
@@ -969,7 +965,7 @@
       "bom-ref": "vendored/libXft@pbs-20261215",
       "name": "libXft",
       "version": "pbs-20261215",
-      "description": "libXft for tkinter (Linux). X.Org permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "description": "libXft for tkinter (Linux). X.Org permission notice.",
       "licenses": [
         {
           "license": {
@@ -1010,7 +1006,7 @@
       "bom-ref": "vendored/libXrender@pbs-20261215",
       "name": "libXrender",
       "version": "pbs-20261215",
-      "description": "libXrender for tkinter (Linux). X.Org permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "description": "libXrender for tkinter (Linux). X.Org permission notice.",
       "licenses": [
         {
           "license": {
@@ -1051,7 +1047,7 @@
       "bom-ref": "vendored/libxcb@pbs-20261215",
       "name": "libxcb",
       "version": "pbs-20261215",
-      "description": "libxcb for tkinter (Linux). X.Org permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "description": "libxcb for tkinter (Linux). X.Org permission notice.",
       "licenses": [
         {
           "license": {
@@ -1092,7 +1088,7 @@
       "bom-ref": "vendored/berkeley-db@pbs-20261215",
       "name": "berkeley-db",
       "version": "pbs-20261215",
-      "description": "Berkeley DB, linked into the dbm module on Linux (db in the extension link list). Clause 3 of this licence asks that source for the software that uses DB be available. Not named in the policy. Needs a decision.",
+      "description": "Berkeley DB, linked into the _dbm extension module on Linux (db in the extension link list). Clause 3 of this licence asks that source for the software that uses DB be available. Grant, 2026-12-23: blocks a CLOSED build. The AGPL release may keep it. A closed build must strip _dbm (bootstrap.py all --strip-dbm).",
       "licenses": [
         {
           "license": {
