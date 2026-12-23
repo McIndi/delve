@@ -5,7 +5,6 @@
 import argparse
 import logging
 import json
-import html
 from typing import Any, Dict, List, Union
 
 from django.db.models.query import QuerySet
@@ -22,13 +21,14 @@ def _pull_fields(event: Dict[str, Any], fields: List[str]) -> Dict[str, Any]:
     return ret
 
 def encode(obj: Any) -> str:
+    """Return the cell as JSON text. Values are returned raw: no HTML escaping
+    here. Whatever shows the table (the explore page) must render cells as text.
+    """
     try:
         obj = cast(obj)
     except:
         pass
 
-    if isinstance(obj, str):
-        return json.dumps(html.escape(obj))
     try:
         return json.dumps(obj)
     except TypeError:

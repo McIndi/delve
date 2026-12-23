@@ -1,10 +1,10 @@
 {
   "name": "delve",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "description": "A data tool",
   "private": true,
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test frontend/tests/*.test.js"
   },
   "keywords": [],
   "author": "",
@@ -35,6 +35,7 @@
     "babel-loader": "^9.2.1",
     "css-loader": "^7.1.2",
     "html-webpack-plugin": "^5.6.0",
+    "jsdom": "^26.1.0",
     "mini-css-extract-plugin": "^2.9.1",
     "postcss-loader": "^8.1.1",
     "sass": "^1.78.0",

@@ -1,5 +1,5 @@
 requests
-django
+django>=6.0
 djangorestframework
 markdown
 django-debug-toolbar
