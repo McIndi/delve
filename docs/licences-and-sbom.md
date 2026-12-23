@@ -14,6 +14,9 @@ Delve follows the McIndi licence policy of 2026-12-23. This page says how the re
 | `tools/sbom.py` | Builds the merged SBOM and writes or checks `THIRD_PARTY_NOTICES.md`. |
 | `tools/requirements-sbom.txt`, `tools/sbom-npm/` | The SBOM tools, pinned to exact versions (cyclonedx-bom 9.0.2, @cyclonedx/cyclonedx-npm 7.0.1). |
 | `THIRD_PARTY_NOTICES.md` | Generated from the SBOM. Do not edit by hand. |
+| `sbom/licenses/` | Licence texts that the notices carry (TCL, Blue Oak, LGPL, the requests NOTICE). |
+| `tools/check_notices_open.py` | Fails while the notices contain an `OPEN:` line. For the closed release. |
+| `tools/release_assets.py` | Names every file the release uploads and fails when one is missing. |
 
 ## Update a dependency
 
@@ -37,13 +40,25 @@ python tools/sbom.py build --python "$(which python)" \
 python tools/sbom.py notices --sbom dist/sbom/delve-<version>-<platform>.cdx.json --write
 ```
 
+Check the notices against that platform's SBOM:
+
+```sh
+python tools/sbom.py notices --sbom dist/sbom/delve-<version>-<platform>.cdx.json --check --platform linux   # or windows
+```
+
+Rows in the notices carry a Platform column: `all`, or `windows` for the packages the lock marks `sys_platform == "win32"`. The check compares the SBOM of one platform with the rows marked `all` or that platform. They must be equal both ways. A row cannot hide by claiming the wrong platform. Write the notices from the Windows SBOM, which has every row.
+
 The result is one CycloneDX 1.6 JSON file. It joins three parts:
 
 * `cyclonedx-py environment` on the Python environment (the interpreter you pass in).
 * `cyclonedx-npm --package-lock-only --omit dev` on `package-lock.json`: the packages that go into the web bundle.
 * `sbom/vendored.cdx.json`.
 
-The release workflow (`.github/workflows/release.yml`) runs `bootstrap.py all` on Windows and Linux. The `sbom` step of `bootstrap.py` runs the licence check and the SBOM build against the interpreter inside the zip. The SBOM goes into the zip under `sbom/` next to `LICENSE` and `THIRD_PARTY_NOTICES.md`. The release job attaches each SBOM and `THIRD_PARTY_NOTICES.md` to the GitHub release.
+The release workflow (`.github/workflows/release.yml`) runs `bootstrap.py all` on Windows and Linux. The `sbom` step of `bootstrap.py` runs the licence check and the SBOM build against the interpreter inside the zip. The SBOM goes into the zip under `sbom/` next to `LICENSE` and `THIRD_PARTY_NOTICES.md`. The release job runs `tools/release_assets.py`, which prints the seven files to upload (two zips and one SBOM per platform, plus `THIRD_PARTY_NOTICES.md`) and fails if any is missing. It then uploads them one by one. `--clobber` stays because a re-run after a partial upload must replace the files already attached. All actions in `release.yml` and in the `licences` job are pinned to full commit SHAs.
+
+## OPEN lines and the closed release
+
+A fact nobody has proven yet is an `OPEN:` line in the notices, in the form `OPEN: <component>: <missing fact>`. The lines come from `OPEN_NOTES` and `PROVISIONAL` in `tools/check_licenses.py`. The source repo and the free AGPL release may carry them. A closed-build release must not. `release.yml` has a step for that (`python3 tools/check_notices_open.py`). It is disabled with `if: ${{ false }}` because this repo has no closed release path yet. Enable it in the closed release workflow. Remove an OPEN line only when the fact is proven.
 
 ## The licence check
 

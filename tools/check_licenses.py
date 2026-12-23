@@ -1,3 +1,7 @@
+# Copyright (c) 2025-2026 McIndi Solutions, LLC
+# This file is part of the Delve project, which is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+# See the LICENSE file in the root of this repository for details.
+
 """Fail-closed licence check for Delve (McIndi licence policy).
 
 Adapted from McIndi/adapt tools/check_licenses.py. Changes: LGPL and MPL-2.0
@@ -190,6 +194,31 @@ for _name, _why in {
 }.items():
     PROVISIONAL[("vendored", _name.lower(), "pbs-20261215")] = f"{_why}. {_NOT_NAMED}"
 
+# Facts nobody has proven yet. Each becomes a line "OPEN: <component>: <missing fact>" in
+# THIRD_PARTY_NOTICES.md. PROVISIONAL entries become OPEN lines too. The release
+# workflow for a closed build fails while any OPEN line exists
+# (tools/check_notices_open.py). Remove an item only when the fact is proven.
+OPEN_NOTES: list[tuple[str, str]] = [
+    (
+        "psycopg2-binary libcrypt (Linux)",
+        "origin (glibc or libxcrypt) and exact source version are not stated in the wheel, "
+        "so the LGPL source link is not proven",
+    ),
+    (
+        "psycopg2-binary Cyrus SASL libsasl2 (Linux)",
+        "licence is BSD-style (CMU) and the policy has no rule for it",
+    ),
+    (
+        "psycopg2-binary libselinux (Linux)",
+        "licence is public domain and the policy has no rule for it",
+    ),
+    (
+        "python-build-standalone",
+        "bootstrap.py downloads the latest release at build time. The SBOM records release 20261215, "
+        "so the vendored entries match the build only if the build uses that release",
+    ),
+]
+
 # Wheels that bundle ANOTHER project's shared libraries (Grant, 2026-12-23).
 # A wheel counts if its RECORD has a *.libs/ or .dylibs/ folder (auditwheel,
 # delvewheel) or if it is listed here (libraries linked in statically, which
@@ -222,16 +251,15 @@ NATIVE_BUNDLERS: dict[str, list[tuple[str, str, str]]] = {
         (
             "libcrypt (Linux)", "LGPL-2.1-or-later",
             "LGPL: separate shared library, unmodified, replaceable. Text: LGPL-2.1 below. "
-            "The wheel's SBOM does not name its origin (glibc or libxcrypt): unconfirmed. "
-            "Source: https://www.gnu.org/software/libc/ or https://github.com/besser82/libxcrypt",
+            "Source link: see the OPEN line below.",
         ),
         (
             "Cyrus SASL: libsasl2 (Linux)", "BSD-style (CMU)",
-            "the policy has no rule for this licence: open question for Grant. https://www.cyrusimap.org/sasl/",
+            "https://www.cyrusimap.org/sasl/ (see the OPEN line below)",
         ),
         (
             "libselinux (Linux)", "public domain",
-            "the policy has no rule for this licence: open question for Grant. https://github.com/SELinuxProject/selinux",
+            "https://github.com/SELinuxProject/selinux (see the OPEN line below)",
         ),
     ],
 }

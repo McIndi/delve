@@ -14,140 +14,140 @@ listed under "Reviewed packages" with the reason.
 
 ## Python packages (pinned in requirements.lock.txt)
 
-| Name | Version | Licence | Source |
-| --- | --- | --- | --- |
-| annotated-doc | 0.0.7 | MIT | https://github.com/fastapi/annotated-doc |
-| annotated-types | 0.8.0 | MIT | https://github.com/annotated-types/annotated-types |
-| asgiref | 3.14.0 | BSD-3-Clause | https://github.com/django/asgiref/ |
-| certifi | 2026.11.20 | MPL-2.0 AND Mozilla Public License 2.0 (MPL 2.0) | https://github.com/certifi/python-certifi |
-| cffi | 2.1.1 | MIT-0 |  |
-| charset-normalizer | 3.5.3 | MIT |  |
-| cheroot | 11.1.2 | BSD License | https://cheroot.cherrypy.dev |
-| CherryPy | 18.10.0 | Freely Distributable AND BSD License | https://www.cherrypy.dev |
-| colorama | 0.4.6 | BSD License | https://github.com/tartley/colorama |
-| croniter | 8.0.1 | MIT | https://github.com/pallets-eco/croniter |
-| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography |
-| Django | 6.1.4 | BSD-3-Clause | https://www.djangoproject.com/ |
-| django-bootstrap5 | 26.4 | BSD-3-Clause | https://github.com/zostera/django-bootstrap5 |
-| django-debug-toolbar | 9.0.0 | BSD-3-Clause AND BSD License | https://github.com/django-commons/django-debug-toolbar |
-| django-extensions | 4.1 | MIT | https://github.com/django-extensions/django-extensions |
-| django-picklefield | 3.4.0 | MIT | http://github.com/gintas/django-picklefield |
-| django-q2 | 1.11.1 | MIT | https://github.com/GDay/django-q2 |
-| djangorestframework | 3.18.3 | BSD-3-Clause | https://www.django-rest-framework.org |
-| docopt | 0.6.2 | MIT | http://docopt.org |
-| et_xmlfile | 2.0.0 | MIT | https://foss.heptapod.net/openpyxl/et_xmlfile |
-| idna | 3.22 | BSD-3-Clause |  |
-| jaraco.collections | 5.2.1 | MIT |  |
-| jaraco.context | 6.1.2 | MIT |  |
-| jaraco.functools | 4.6.0 | MIT |  |
-| jaraco.text | 4.3.0 | MIT |  |
-| Jinja2 | 3.1.6 | BSD License |  |
-| Markdown | 3.11.4 | BSD-3-Clause | https://github.com/Python-Markdown/markdown |
-| markdown-it-py | 4.4.0 | MIT | https://github.com/executablebooks/markdown-it-py |
-| MarkupSafe | 3.0.4 | BSD-3-Clause |  |
-| mdurl | 0.1.2 | MIT | https://github.com/executablebooks/mdurl |
-| more-itertools | 11.2.1 | MIT | https://github.com/more-itertools/more-itertools |
-| mozilla-django-oidc | 5.0.2 | MPL-2.0 | https://github.com/mozilla/mozilla-django-oidc |
-| openpyxl | 3.1.5 | MIT | https://openpyxl.readthedocs.io |
-| portend | 3.2.1 | MIT |  |
-| psutil | 7.2.2 | BSD-3-Clause | https://github.com/giampaolo/psutil |
-| psycopg2-binary | 2.9.13 | GNU Library or Lesser General Public License (LGPL) | https://psycopg.org/ |
-| pycparser | 3.12 | BSD-3-Clause | https://github.com/eliben/pycparser |
-| pydantic | 2.14.4 | MIT | https://github.com/pydantic/pydantic |
-| pydantic_core | 2.50.5 | MIT | https://github.com/pydantic |
-| Pygments | 2.21.1 | BSD-2-Clause | https://pygments.org |
-| PyJWT | 2.15.1 | MIT | https://github.com/jpadilla/pyjwt |
-| python-dateutil | 4.0.0 | BSD-3-Clause | https://github.com/dateutil/dateutil |
-| python-json-logger | 4.2.0 | BSD-2-Clause | https://github.com/nhairs/python-json-logger |
-| pywin32 | 312 | Python-2.0 | https://github.com/mhammond/pywin32 |
-| records | 0.6.0 | ISC | https://github.com/kennethreitz/records |
-| requests | 2.34.2 | Apache-2.0 AND Apache Software License |  |
-| rich | 15.0.0 | MIT | https://github.com/Textualize/rich |
-| shellingham | 1.5.4 | ISC | https://github.com/sarugaku/shellingham |
-| SQLAlchemy | 2.1.10 | MIT | https://www.sqlalchemy.org |
-| sqlparse | 0.6.1 | BSD License | https://github.com/andialbrecht/sqlparse |
-| tablib | 3.10.0 | MIT | https://github.com/jazzband/tablib |
-| tempora | 5.12.0 | Apache-2.0 |  |
-| typer | 0.29.5 | MIT | https://github.com/fastapi/typer |
-| typer-slim | 0.24.0 | MIT | https://github.com/fastapi/typer |
-| typing-inspection | 0.4.5 | MIT | https://github.com/pydantic/typing-inspection |
-| typing_extensions | 4.16.0 | PSF-2.0 | https://github.com/python/typing_extensions |
-| tzdata | 2026.6 | Apache-2.0 | https://github.com/python/tzdata |
-| urllib3 | 2.8.1 | MIT |  |
-| uuid_utils | 1.3.0 | BSD-3-Clause |  |
-| whitenoise | 6.12.0 | MIT | https://github.com/evansd/whitenoise |
-| xmltodict | 1.1.1 | MIT | https://github.com/martinblech/xmltodict |
-| zc.lockfile | 4.1 | ZPL-2.1 |  |
+| Name | Version | Licence | Platform | Source |
+| --- | --- | --- | --- | --- |
+| annotated-doc | 0.0.7 | MIT | all | https://github.com/fastapi/annotated-doc |
+| annotated-types | 0.8.0 | MIT | all | https://github.com/annotated-types/annotated-types |
+| asgiref | 3.14.0 | BSD-3-Clause | all | https://github.com/django/asgiref/ |
+| certifi | 2026.11.20 | MPL-2.0 AND Mozilla Public License 2.0 (MPL 2.0) | all | https://github.com/certifi/python-certifi |
+| cffi | 2.1.1 | MIT-0 | all |  |
+| charset-normalizer | 3.5.3 | MIT | all |  |
+| cheroot | 11.1.2 | BSD License | all | https://cheroot.cherrypy.dev |
+| CherryPy | 18.10.0 | Freely Distributable AND BSD License | all | https://www.cherrypy.dev |
+| colorama | 0.4.6 | BSD License | windows | https://github.com/tartley/colorama |
+| croniter | 8.0.1 | MIT | all | https://github.com/pallets-eco/croniter |
+| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | all | https://github.com/pyca/cryptography |
+| Django | 6.1.4 | BSD-3-Clause | all | https://www.djangoproject.com/ |
+| django-bootstrap5 | 26.4 | BSD-3-Clause | all | https://github.com/zostera/django-bootstrap5 |
+| django-debug-toolbar | 9.0.0 | BSD-3-Clause AND BSD License | all | https://github.com/django-commons/django-debug-toolbar |
+| django-extensions | 4.1 | MIT | all | https://github.com/django-extensions/django-extensions |
+| django-picklefield | 3.4.0 | MIT | all | http://github.com/gintas/django-picklefield |
+| django-q2 | 1.11.1 | MIT | all | https://github.com/GDay/django-q2 |
+| djangorestframework | 3.18.3 | BSD-3-Clause | all | https://www.django-rest-framework.org |
+| docopt | 0.6.2 | MIT | all | http://docopt.org |
+| et_xmlfile | 2.0.0 | MIT | all | https://foss.heptapod.net/openpyxl/et_xmlfile |
+| idna | 3.22 | BSD-3-Clause | all |  |
+| jaraco.collections | 5.2.1 | MIT | all |  |
+| jaraco.context | 6.1.2 | MIT | all |  |
+| jaraco.functools | 4.6.0 | MIT | all |  |
+| jaraco.text | 4.3.0 | MIT | all |  |
+| Jinja2 | 3.1.6 | BSD License | all |  |
+| Markdown | 3.11.4 | BSD-3-Clause | all | https://github.com/Python-Markdown/markdown |
+| markdown-it-py | 4.4.0 | MIT | all | https://github.com/executablebooks/markdown-it-py |
+| MarkupSafe | 3.0.4 | BSD-3-Clause | all |  |
+| mdurl | 0.1.2 | MIT | all | https://github.com/executablebooks/mdurl |
+| more-itertools | 11.2.1 | MIT | all | https://github.com/more-itertools/more-itertools |
+| mozilla-django-oidc | 5.0.2 | MPL-2.0 | all | https://github.com/mozilla/mozilla-django-oidc |
+| openpyxl | 3.1.5 | MIT | all | https://openpyxl.readthedocs.io |
+| portend | 3.2.1 | MIT | all |  |
+| psutil | 7.2.2 | BSD-3-Clause | all | https://github.com/giampaolo/psutil |
+| psycopg2-binary | 2.9.13 | GNU Library or Lesser General Public License (LGPL) | all | https://psycopg.org/ |
+| pycparser | 3.12 | BSD-3-Clause | all | https://github.com/eliben/pycparser |
+| pydantic | 2.14.4 | MIT | all | https://github.com/pydantic/pydantic |
+| pydantic_core | 2.50.5 | MIT | all | https://github.com/pydantic |
+| Pygments | 2.21.1 | BSD-2-Clause | all | https://pygments.org |
+| PyJWT | 2.15.1 | MIT | all | https://github.com/jpadilla/pyjwt |
+| python-dateutil | 4.0.0 | BSD-3-Clause | all | https://github.com/dateutil/dateutil |
+| python-json-logger | 4.2.0 | BSD-2-Clause | all | https://github.com/nhairs/python-json-logger |
+| pywin32 | 312 | Python-2.0 | windows | https://github.com/mhammond/pywin32 |
+| records | 0.6.0 | ISC | all | https://github.com/kennethreitz/records |
+| requests | 2.34.2 | Apache-2.0 AND Apache Software License | all |  |
+| rich | 15.0.0 | MIT | all | https://github.com/Textualize/rich |
+| shellingham | 1.5.4 | ISC | all | https://github.com/sarugaku/shellingham |
+| SQLAlchemy | 2.1.10 | MIT | all | https://www.sqlalchemy.org |
+| sqlparse | 0.6.1 | BSD License | all | https://github.com/andialbrecht/sqlparse |
+| tablib | 3.10.0 | MIT | all | https://github.com/jazzband/tablib |
+| tempora | 5.12.0 | Apache-2.0 | all |  |
+| typer | 0.29.5 | MIT | all | https://github.com/fastapi/typer |
+| typer-slim | 0.24.0 | MIT | all | https://github.com/fastapi/typer |
+| typing-inspection | 0.4.5 | MIT | all | https://github.com/pydantic/typing-inspection |
+| typing_extensions | 4.16.0 | PSF-2.0 | all | https://github.com/python/typing_extensions |
+| tzdata | 2026.6 | Apache-2.0 | windows | https://github.com/python/tzdata |
+| urllib3 | 2.8.1 | MIT | all |  |
+| uuid_utils | 1.3.0 | BSD-3-Clause | all |  |
+| whitenoise | 6.12.0 | MIT | all | https://github.com/evansd/whitenoise |
+| xmltodict | 1.1.1 | MIT | all | https://github.com/martinblech/xmltodict |
+| zc.lockfile | 4.1 | ZPL-2.1 | all |  |
 
 ## npm packages in the web bundle (package-lock.json, production only)
 
-| Name | Version | Licence | Source |
-| --- | --- | --- | --- |
-| bootstrap | 5.3.9 | MIT |  |
-| bootstrap-icons | 1.13.2 | MIT |  |
-| chart.js | 4.6.3 | MIT |  |
-| chartjs-adapter-moment | 1.0.1 | MIT |  |
-| color | 0.6.6 | MIT |  |
-| core | 2.11.8 | MIT |  |
-| core-util-is | 1.0.3 | MIT |  |
-| datatables.net | 2.3.8 | MIT |  |
-| datatables.net-bs5 | 2.3.8 | MIT |  |
-| datatables.net-buttons | 3.2.6 | MIT |  |
-| datatables.net-buttons-bs5 | 3.2.6 | MIT |  |
-| datatables.net-colreorder | 2.1.2 | MIT |  |
-| datatables.net-colreorder-bs5 | 2.1.2 | MIT |  |
-| datatables.net-rowreorder | 1.5.1 | MIT |  |
-| datatables.net-rowreorder-bs5 | 1.5.1 | MIT |  |
-| datatables.net-searchbuilder | 1.8.4 | MIT |  |
-| datatables.net-searchbuilder-bs5 | 1.8.4 | MIT |  |
-| datatables.net-searchpanes | 2.3.5 | MIT |  |
-| datatables.net-searchpanes-bs5 | 2.3.5 | MIT |  |
-| immediate | 3.0.6 | MIT |  |
-| inherits | 2.0.4 | ISC |  |
-| isarray | 1.0.0 | MIT |  |
-| jquery | 3.8.0 | MIT |  |
-| jszip | 3.10.2 | (MIT OR GPL-3.0-or-later) |  |
-| lie | 3.3.0 | MIT |  |
-| moment | 2.31.0 | MIT |  |
-| pako | 1.0.11 | (MIT AND Zlib) |  |
-| process-nextick-args | 2.0.1 | MIT |  |
-| readable-stream | 2.3.8 | MIT |  |
-| safe-buffer | 5.1.2 | MIT |  |
-| setimmediate | 1.0.5 | MIT |  |
-| string_decoder | 1.1.1 | MIT |  |
-| util-deprecate | 1.0.2 | MIT |  |
+| Name | Version | Licence | Platform | Source |
+| --- | --- | --- | --- | --- |
+| bootstrap | 5.3.9 | MIT | all |  |
+| bootstrap-icons | 1.13.2 | MIT | all |  |
+| chart.js | 4.6.3 | MIT | all |  |
+| chartjs-adapter-moment | 1.0.1 | MIT | all |  |
+| color | 0.6.6 | MIT | all |  |
+| core | 2.11.8 | MIT | all |  |
+| core-util-is | 1.0.3 | MIT | all |  |
+| datatables.net | 2.3.8 | MIT | all |  |
+| datatables.net-bs5 | 2.3.8 | MIT | all |  |
+| datatables.net-buttons | 3.2.6 | MIT | all |  |
+| datatables.net-buttons-bs5 | 3.2.6 | MIT | all |  |
+| datatables.net-colreorder | 2.1.2 | MIT | all |  |
+| datatables.net-colreorder-bs5 | 2.1.2 | MIT | all |  |
+| datatables.net-rowreorder | 1.5.1 | MIT | all |  |
+| datatables.net-rowreorder-bs5 | 1.5.1 | MIT | all |  |
+| datatables.net-searchbuilder | 1.8.4 | MIT | all |  |
+| datatables.net-searchbuilder-bs5 | 1.8.4 | MIT | all |  |
+| datatables.net-searchpanes | 2.3.5 | MIT | all |  |
+| datatables.net-searchpanes-bs5 | 2.3.5 | MIT | all |  |
+| immediate | 3.0.6 | MIT | all |  |
+| inherits | 2.0.4 | ISC | all |  |
+| isarray | 1.0.0 | MIT | all |  |
+| jquery | 3.8.0 | MIT | all |  |
+| jszip | 3.10.2 | (MIT OR GPL-3.0-or-later) | all |  |
+| lie | 3.3.0 | MIT | all |  |
+| moment | 2.31.0 | MIT | all |  |
+| pako | 1.0.11 | (MIT AND Zlib) | all |  |
+| process-nextick-args | 2.0.1 | MIT | all |  |
+| readable-stream | 2.3.8 | MIT | all |  |
+| safe-buffer | 5.1.2 | MIT | all |  |
+| setimmediate | 1.0.5 | MIT | all |  |
+| string_decoder | 1.1.1 | MIT | all |  |
+| util-deprecate | 1.0.2 | MIT | all |  |
 
 ## Vendored files and the bundled Python runtime
 
-| Name | Version | Licence | Source |
-| --- | --- | --- | --- |
-| berkeley-db | pbs-20261215 | Sleepycat | https://github.com/astral-sh/python-build-standalone |
-| bootswatch-themes | 5.3.3 | MIT | https://bootswatch.com |
-| bzip2 | pbs-20261215 | bzip2-1.0.6 | https://github.com/astral-sh/python-build-standalone |
-| cpython | 3.14.11 | Python-2.0 AND CNRI-Python | https://www.python.org |
-| expat | pbs-20261215 | MIT | https://github.com/astral-sh/python-build-standalone |
-| fontconfig | pbs-20261215 | HPND-sell-variant | https://github.com/astral-sh/python-build-standalone |
-| freetype | pbs-20261215 | FTL | https://github.com/astral-sh/python-build-standalone |
-| libedit | pbs-20261215 | BSD-3-Clause | https://github.com/astral-sh/python-build-standalone |
-| libffi | pbs-20261215 | MIT | https://github.com/astral-sh/python-build-standalone |
-| liblzma | pbs-20261215 | 0BSD | https://github.com/astral-sh/python-build-standalone |
-| libtommath | unknown | Unlicense | https://github.com/astral-sh/python-build-standalone |
-| libuuid | pbs-20261215 | BSD-3-Clause | https://github.com/astral-sh/python-build-standalone |
-| libX11 | pbs-20261215 | X11 | https://github.com/astral-sh/python-build-standalone |
-| libXau | pbs-20261215 | HPND-sell-variant | https://github.com/astral-sh/python-build-standalone |
-| libxcb | pbs-20261215 | X11 | https://github.com/astral-sh/python-build-standalone |
-| libXft | pbs-20261215 | HPND-sell-variant | https://github.com/astral-sh/python-build-standalone |
-| libXrender | pbs-20261215 | HPND-sell-variant | https://github.com/astral-sh/python-build-standalone |
-| microsoft-visual-cpp-redistributable | 14 | Microsoft Software License Terms | https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist |
-| mpdecimal | pbs-20261215 | BSD-2-Clause | https://github.com/astral-sh/python-build-standalone |
-| ncurses | pbs-20261215 | X11 | https://github.com/astral-sh/python-build-standalone |
-| openssl | 3.x | Apache-2.0 | https://github.com/astral-sh/python-build-standalone |
-| pip-bundled-libraries | 26.3.1 | MIT AND Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND ISC AND PSF-2.0 AND MPL-2.0 | https://pip.pypa.io |
-| python-build-standalone | 20261215 | MPL-2.0 | https://github.com/astral-sh/python-build-standalone |
-| sqlite | pbs-20261215 | Public Domain | https://github.com/astral-sh/python-build-standalone |
-| tcl-tk | pbs-20261215 | TCL | https://github.com/astral-sh/python-build-standalone |
-| zlib | pbs-20261215 | Zlib | https://github.com/astral-sh/python-build-standalone |
-| zstd | pbs-20261215 | BSD-3-Clause | https://github.com/astral-sh/python-build-standalone |
+| Name | Version | Licence | Platform | Source |
+| --- | --- | --- | --- | --- |
+| berkeley-db | pbs-20261215 | Sleepycat | all | https://github.com/astral-sh/python-build-standalone |
+| bootswatch-themes | 5.3.3 | MIT | all | https://bootswatch.com |
+| bzip2 | pbs-20261215 | bzip2-1.0.6 | all | https://github.com/astral-sh/python-build-standalone |
+| cpython | 3.14.11 | Python-2.0 AND CNRI-Python | all | https://www.python.org |
+| expat | pbs-20261215 | MIT | all | https://github.com/astral-sh/python-build-standalone |
+| fontconfig | pbs-20261215 | HPND-sell-variant | all | https://github.com/astral-sh/python-build-standalone |
+| freetype | pbs-20261215 | FTL | all | https://github.com/astral-sh/python-build-standalone |
+| libedit | pbs-20261215 | BSD-3-Clause | all | https://github.com/astral-sh/python-build-standalone |
+| libffi | pbs-20261215 | MIT | all | https://github.com/astral-sh/python-build-standalone |
+| liblzma | pbs-20261215 | 0BSD | all | https://github.com/astral-sh/python-build-standalone |
+| libtommath | unknown | Unlicense | all | https://github.com/astral-sh/python-build-standalone |
+| libuuid | pbs-20261215 | BSD-3-Clause | all | https://github.com/astral-sh/python-build-standalone |
+| libX11 | pbs-20261215 | X11 | all | https://github.com/astral-sh/python-build-standalone |
+| libXau | pbs-20261215 | HPND-sell-variant | all | https://github.com/astral-sh/python-build-standalone |
+| libxcb | pbs-20261215 | X11 | all | https://github.com/astral-sh/python-build-standalone |
+| libXft | pbs-20261215 | HPND-sell-variant | all | https://github.com/astral-sh/python-build-standalone |
+| libXrender | pbs-20261215 | HPND-sell-variant | all | https://github.com/astral-sh/python-build-standalone |
+| microsoft-visual-cpp-redistributable | 14 | Microsoft Software License Terms | all | https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist |
+| mpdecimal | pbs-20261215 | BSD-2-Clause | all | https://github.com/astral-sh/python-build-standalone |
+| ncurses | pbs-20261215 | X11 | all | https://github.com/astral-sh/python-build-standalone |
+| openssl | 3.x | Apache-2.0 | all | https://github.com/astral-sh/python-build-standalone |
+| pip-bundled-libraries | 26.3.1 | MIT AND Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND ISC AND PSF-2.0 AND MPL-2.0 | all | https://pip.pypa.io |
+| python-build-standalone | 20261215 | MPL-2.0 | all | https://github.com/astral-sh/python-build-standalone |
+| sqlite | pbs-20261215 | Public Domain | all | https://github.com/astral-sh/python-build-standalone |
+| tcl-tk | pbs-20261215 | TCL | all | https://github.com/astral-sh/python-build-standalone |
+| zlib | pbs-20261215 | Zlib | all | https://github.com/astral-sh/python-build-standalone |
+| zstd | pbs-20261215 | BSD-3-Clause | all | https://github.com/astral-sh/python-build-standalone |
 
 ## Bundled native libraries
 
@@ -171,9 +171,9 @@ They are never shipped alone or modified.
 * libcom_err (Linux): MIT. part of e2fsprogs. https://github.com/tytso/e2fsprogs
 * PCRE 8.32: libpcre (Linux): BSD-3-Clause. https://www.pcre.org
 * libkeyutils (Linux): LGPL-2.1-or-later. LGPL: separate shared library, unmodified, replaceable. Text: LGPL-2.1 below. Source for keyutils 1.5.8-3.el7: https://vault.centos.org/7.9.2009/os/Source/SPackages/keyutils-1.5.8-3.el7.src.rpm
-* libcrypt (Linux): LGPL-2.1-or-later. LGPL: separate shared library, unmodified, replaceable. Text: LGPL-2.1 below. The wheel's SBOM does not name its origin (glibc or libxcrypt): unconfirmed. Source: https://www.gnu.org/software/libc/ or https://github.com/besser82/libxcrypt
-* Cyrus SASL: libsasl2 (Linux): BSD-style (CMU). the policy has no rule for this licence: open question for Grant. https://www.cyrusimap.org/sasl/
-* libselinux (Linux): public domain. the policy has no rule for this licence: open question for Grant. https://github.com/SELinuxProject/selinux
+* libcrypt (Linux): LGPL-2.1-or-later. LGPL: separate shared library, unmodified, replaceable. Text: LGPL-2.1 below. Source link: see the OPEN line below.
+* Cyrus SASL: libsasl2 (Linux): BSD-style (CMU). https://www.cyrusimap.org/sasl/ (see the OPEN line below)
+* libselinux (Linux): public domain. https://github.com/SELinuxProject/selinux (see the OPEN line below)
 
 ## Reviewed packages
 
@@ -197,22 +197,26 @@ version changes, so the review is repeated.
 * pip-bundled-libraries 26.3.1: pip's vendored libraries are MIT, Apache-2.0, BSD, ISC and PSF, plus certifi (MPL-2.0). certifi is unmodified inside pip. Licence files are in pip-26.3.1.dist-info/licenses. packaging is Apache-2.0 OR BSD-2-Clause: we take BSD-2-Clause.
 * python-build-standalone 20261215: MPL-2.0. The licence covers the PBS repo files (build scripts, patches). The zips hold its output only: we ship none of its files and change none.
 
-## Open questions
+## Open items
 
-The policy has no rule for these licences. They pass the check as provisional entries
-until McIndi decides. See `PROVISIONAL` in `tools/check_licenses.py`.
+Each line starts with `OPEN:` and names the component and the missing fact. A release of a closed
+build fails while any `OPEN:` line is here (`tools/check_notices_open.py`).
 
-* vendored berkeley-db pbs-20261215: Sleepycat-style. Clause 3 asks that source for software using DB be available. Linked into the dbm module on Linux. This one needs a real decision.. The policy does not name this licence. Component of python-build-standalone in the release zips.
-* vendored bzip2 pbs-20261215: bzip2-1.0.6 (BSD-style, own name). The policy does not name this licence. Component of python-build-standalone in the release zips.
-* vendored fontconfig pbs-20261215: HPND-sell-variant (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
-* vendored freetype pbs-20261215: FTL (BSD-style with credit clause; upstream also offers GPL-2.0). The policy does not name this licence. Component of python-build-standalone in the release zips.
-* vendored libx11 pbs-20261215: X11 (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
-* vendored libxau pbs-20261215: HPND-sell-variant (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
-* vendored libxcb pbs-20261215: X11 (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
-* vendored libxft pbs-20261215: HPND-sell-variant (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
-* vendored libxrender pbs-20261215: HPND-sell-variant (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
-* vendored ncurses pbs-20261215: X11 (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
-* vendored sqlite pbs-20261215: public domain dedication, no SPDX id. The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: psycopg2-binary libcrypt (Linux): origin (glibc or libxcrypt) and exact source version are not stated in the wheel, so the LGPL source link is not proven
+* OPEN: psycopg2-binary Cyrus SASL libsasl2 (Linux): licence is BSD-style (CMU) and the policy has no rule for it
+* OPEN: psycopg2-binary libselinux (Linux): licence is public domain and the policy has no rule for it
+* OPEN: python-build-standalone: bootstrap.py downloads the latest release at build time. The SBOM records release 20261215, so the vendored entries match the build only if the build uses that release
+* OPEN: vendored berkeley-db pbs-20261215: policy ruling missing. Sleepycat-style. Clause 3 asks that source for software using DB be available. Linked into the dbm module on Linux. This one needs a real decision.. The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: vendored bzip2 pbs-20261215: policy ruling missing. bzip2-1.0.6 (BSD-style, own name). The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: vendored fontconfig pbs-20261215: policy ruling missing. HPND-sell-variant (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: vendored freetype pbs-20261215: policy ruling missing. FTL (BSD-style with credit clause; upstream also offers GPL-2.0). The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: vendored libx11 pbs-20261215: policy ruling missing. X11 (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: vendored libxau pbs-20261215: policy ruling missing. HPND-sell-variant (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: vendored libxcb pbs-20261215: policy ruling missing. X11 (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: vendored libxft pbs-20261215: policy ruling missing. HPND-sell-variant (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: vendored libxrender pbs-20261215: policy ruling missing. HPND-sell-variant (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: vendored ncurses pbs-20261215: policy ruling missing. X11 (MIT-style). The policy does not name this licence. Component of python-build-standalone in the release zips.
+* OPEN: vendored sqlite pbs-20261215: policy ruling missing. public domain dedication, no SPDX id. The policy does not name this licence. Component of python-build-standalone in the release zips.
 
 ## Licence texts
 
@@ -867,12 +871,20 @@ the pattern ``psycopg/adapter*.{h,c}`` and ``psycopg/microprotocol*.{h,c}``:
  3. This notice may not be removed or altered from any source distribution.
 ```
 
+### requests 2.34.2 NOTICE (Apache-2.0)
+
+```text
+Requests
+Copyright 2019 Kenneth Reitz
+```
+
 ## Attribution
 
 * Bootswatch themes: Copyright 2012-2024 Thomas Park, MIT. They include Bootstrap, Copyright the Bootstrap Authors, MIT.
-* Apache-2.0 packages (for example requests, tempora, tzdata, OpenSSL) ship no NOTICE file in the versions pinned here.
-  If a later version adds one, its text must be added to this file.
-* psycopg2-binary is LGPL-3.0 with the OpenSSL exception. It is a normal pip package that can be
-  replaced with a build from source: https://github.com/psycopg/psycopg2
-* certifi and mozilla-django-oidc are MPL-2.0 and unmodified. Source: https://github.com/certifi/python-certifi and
-  https://github.com/mozilla/mozilla-django-oidc
+* Apache-2.0 packages: requests 2.34.2 ships a NOTICE file, copied under Licence texts. No other Python package
+  in the lock and no npm package in the web bundle ships a NOTICE file. When a version changes, look again.
+* psycopg2-binary 2.9.13 is LGPL-3.0 with the OpenSSL exception. It is a normal pip package that can be
+  replaced with a build from source: https://github.com/psycopg/psycopg2/tree/2.9.13
+* certifi 2026.11.20 and mozilla-django-oidc 5.0.2 are MPL-2.0 and unmodified. Source:
+  https://github.com/certifi/python-certifi/tree/2026.11.20 and
+  https://github.com/mozilla/mozilla-django-oidc/tree/5.0.2

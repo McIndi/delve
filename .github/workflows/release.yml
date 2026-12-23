@@ -15,9 +15,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.14.6'
       - name: Install dependencies
@@ -25,7 +25,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.lock.txt
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
       - name: Install the pinned SBOM tools
@@ -36,7 +36,7 @@ jobs:
       - name: Run build script
         run: python bootstrap.py all --sbom-cyclonedx-py .sbom-tools\Scripts\cyclonedx-py.exe
       - name: Cache node modules
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: node_modules
           key: ${{ runner.os }}-node-modules-${{ hashFiles('**/package-lock.json') }}
@@ -50,7 +50,7 @@ jobs:
           cd build\assemble
           python manage.py test
       - name: Upload Windows Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-dist
           path: |
@@ -65,11 +65,11 @@ jobs:
       version_changed: ${{ steps.version_changed.outputs.changed }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.14.6'
       - name: Install dependencies
@@ -77,7 +77,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.lock.txt
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
       - name: Install the pinned SBOM tools
@@ -88,7 +88,7 @@ jobs:
       - name: Run build script
         run: python bootstrap.py all --sbom-cyclonedx-py .sbom-tools/bin/cyclonedx-py
       - name: Cache node modules
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: node_modules
           key: ${{ runner.os }}-node-modules-${{ hashFiles('**/package-lock.json') }}
@@ -130,7 +130,7 @@ jobs:
           cd build/assemble
           python manage.py test
       - name: Upload Linux Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-dist
           path: |
@@ -144,11 +144,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Set up GitHub CLI
         run: sudo apt-get install -y gh
       - name: Download all build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
       - name: Check if release exists
@@ -161,22 +161,32 @@ jobs:
           fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # CLOSED BUILD ONLY. Disabled: this repo publishes only the free AGPL release.
+      # For a closed release, replace `false` with the closed-build condition. The step then fails
+      # the release while THIRD_PARTY_NOTICES.md has an OPEN line (see docs/licences-and-sbom.md).
+      - name: Block a closed build while THIRD_PARTY_NOTICES.md has OPEN lines
+        if: ${{ false }}
+        run: python3 tools/check_notices_open.py
       - name: Create Release
         if: steps.check_release.outputs.exists == 'false'
         run: |
           gh release create "v${{ needs.build-test-linux.outputs.version }}" --title "Delve ${{ needs.build-test-linux.outputs.version }}" --notes ""
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: List release assets (fails if any named file is missing)
+        run: python3 tools/release_assets.py --dist dist --notices THIRD_PARTY_NOTICES.md --version "${{ needs.build-test-linux.outputs.version }}" | tee release-assets.txt
       - name: Upload Release Assets
+        # --clobber: a re-run of this job after a partial upload must replace the files already attached.
         run: |
-          for file in dist/*/*.zip dist/*/sbom/*.cdx.json THIRD_PARTY_NOTICES.md; do
+          while IFS= read -r file; do
             gh release upload "v${{ needs.build-test-linux.outputs.version }}" "$file" --clobber
-          done
+          done < release-assets.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 # Notes:
 # - The release and asset upload steps only run if the version number changed.
+# - tools/release_assets.py names every uploaded file and fails when one is missing.
 # - Both Windows and Linux jobs will upload their artifacts to the same release.
 # - Make sure the dist/ directory contains the correct artifacts before these steps.
 # - The GITHUB_TOKEN secret is provided by GitHub Actions for authentication.

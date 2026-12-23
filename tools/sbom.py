@@ -1,3 +1,7 @@
+# Copyright (c) 2025-2026 McIndi Solutions, LLC
+# This file is part of the Delve project, which is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+# See the LICENSE file in the root of this repository for details.
+
 """Build the Delve SBOM and THIRD_PARTY_NOTICES.md.
 
 Standard library only. Uses two pinned tools, installed by the caller:
@@ -14,10 +18,11 @@ Commands
     python tools/sbom.py notices --sbom <file> [--sbom <file> ...] --write
         Write THIRD_PARTY_NOTICES.md from one or more SBOMs (union).
 
-    python tools/sbom.py notices --sbom <file> --check
-        Fail unless every component in the SBOM is listed in
-        THIRD_PARTY_NOTICES.md with the same version and licence, and
-        the file is otherwise as generated.
+    python tools/sbom.py notices --sbom <file> --check [--platform windows|linux]
+        Compare this platform's real SBOM with the notices rows marked "all"
+        or this platform. They must be equal both ways. Rows marked
+        "windows" must match the sys_platform == "win32" lines of
+        requirements.lock.txt.
 
 See docs/licences-and-sbom.md.
 """
@@ -40,6 +45,7 @@ LICENCE_TEXTS = [
     ("LGPL-2.1.txt", "GNU LGPL 2.1 (libkeyutils and libcrypt in psycopg2-binary, Linux)"),
     ("LGPL-3.0.txt", "GNU LGPL 3.0 (psycopg2)"),
     ("psycopg2-LICENSE.txt", "psycopg2 licence notice and OpenSSL exception"),
+    ("requests-NOTICE.txt", "requests 2.34.2 NOTICE (Apache-2.0)"),
 ]
 
 
@@ -156,6 +162,24 @@ def url_of(comp: dict) -> str:
     return ""
 
 
+def lock_platforms(lock_path: Path | None = None) -> dict[str, str]:
+    """Map normalised package name to "windows" (marker sys_platform == "win32") or "all"."""
+    path = lock_path or ROOT / "requirements.lock.txt"
+    result: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        spec, _, marker = line.partition(";")
+        name = re.sub(r"[-_.]+", "-", spec.partition("==")[0].strip()).lower()
+        result[name] = "windows" if "win32" in marker else "all"
+    return result
+
+
+def current_platform() -> str:
+    return "windows" if sys.platform == "win32" else "linux"
+
+
 def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ").strip()
 
@@ -165,12 +189,16 @@ def render(components: list[dict]) -> str:
     sys.path.insert(0, str(ROOT / "tools"))
     import check_licenses as chk
 
+    platforms = lock_platforms()
     rows = {"python": [], "npm": [], "vendored": []}
     for comp in components:
         kind = kind_of(comp)
         if kind == "other":
             continue
-        rows[kind].append((comp["name"], comp.get("version", ""), licence_of(comp), url_of(comp)))
+        platform = (
+            platforms.get(re.sub(r"[-_.]+", "-", comp["name"]).lower(), "all") if kind == "python" else "all"
+        )
+        rows[kind].append((comp["name"], comp.get("version", ""), licence_of(comp), platform, url_of(comp)))
     for kind in rows:
         rows[kind] = sorted(set(rows[kind]), key=lambda r: (r[0].lower(), r[1]))
 
@@ -196,9 +224,9 @@ def render(components: list[dict]) -> str:
         "vendored": "Vendored files and the bundled Python runtime",
     }
     for kind in ("python", "npm", "vendored"):
-        out += [f"## {titles[kind]}", "", "| Name | Version | Licence | Source |", "| --- | --- | --- | --- |"]
-        for name, version, lic, url in rows[kind]:
-            out.append(f"| {_cell(name)} | {_cell(version)} | {_cell(lic)} | {_cell(url)} |")
+        out += [f"## {titles[kind]}", "", "| Name | Version | Licence | Platform | Source |", "| --- | --- | --- | --- | --- |"]
+        for name, version, lic, platform, url in rows[kind]:
+            out.append(f"| {_cell(name)} | {_cell(version)} | {_cell(lic)} | {_cell(platform)} | {_cell(url)} |")
         out.append("")
 
     out += ["## Bundled native libraries", "",
@@ -227,11 +255,13 @@ def render(components: list[dict]) -> str:
             out.append(f"* {name} {version}: {why}")
         out.append("")
 
-    out += ["## Open questions", "",
-            "The policy has no rule for these licences. They pass the check as provisional entries",
-            "until McIndi decides. See `PROVISIONAL` in `tools/check_licenses.py`.", ""]
+    out += ["## Open items", "",
+            "Each line starts with `OPEN:` and names the component and the missing fact. A release of a closed",
+            "build fails while any `OPEN:` line is here (`tools/check_notices_open.py`).", ""]
+    for component, fact in chk.OPEN_NOTES:
+        out.append(f"* OPEN: {component}: {fact}")
     for (kind, name, version), why in sorted(chk.PROVISIONAL.items()):
-        out.append(f"* {kind} {name} {version}: {why}")
+        out.append(f"* OPEN: {kind} {name} {version}: policy ruling missing. {why}")
     out.append("")
 
     out += ["## Licence texts", "",
@@ -242,14 +272,58 @@ def render(components: list[dict]) -> str:
 
     out += ["## Attribution", "",
             "* Bootswatch themes: Copyright 2012-2024 Thomas Park, MIT. They include Bootstrap, Copyright the Bootstrap Authors, MIT.",
-            "* Apache-2.0 packages (for example requests, tempora, tzdata, OpenSSL) ship no NOTICE file in the versions pinned here.",
-            "  If a later version adds one, its text must be added to this file.",
-            "* psycopg2-binary is LGPL-3.0 with the OpenSSL exception. It is a normal pip package that can be",
-            "  replaced with a build from source: https://github.com/psycopg/psycopg2",
-            "* certifi and mozilla-django-oidc are MPL-2.0 and unmodified. Source: https://github.com/certifi/python-certifi and",
-            "  https://github.com/mozilla/mozilla-django-oidc",
+            "* Apache-2.0 packages: requests 2.34.2 ships a NOTICE file, copied under Licence texts. No other Python package",
+            "  in the lock and no npm package in the web bundle ships a NOTICE file. When a version changes, look again.",
+            "* psycopg2-binary 2.9.13 is LGPL-3.0 with the OpenSSL exception. It is a normal pip package that can be",
+            "  replaced with a build from source: https://github.com/psycopg/psycopg2/tree/2.9.13",
+            "* certifi 2026.11.20 and mozilla-django-oidc 5.0.2 are MPL-2.0 and unmodified. Source:",
+            "  https://github.com/certifi/python-certifi/tree/2026.11.20 and",
+            "  https://github.com/mozilla/mozilla-django-oidc/tree/5.0.2",
             ""]
     return "\n".join(out)
+
+
+def table_rows(text: str) -> set[tuple[str, str, str, str]]:
+    """(name, version, licence, platform) of every table row, header rows excluded."""
+    rows = set()
+    for line in text.splitlines():
+        if not line.startswith("| "):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
+        if len(cells) < 4 or cells[0] in ("Name", "---"):
+            continue
+        rows.add(tuple(cells[:4]))
+    return rows
+
+
+def compare(components: list[dict], have: str, platform: str, lock_path: Path | None = None) -> list[str]:
+    """Compare one platform's real SBOM with the notices rows for that platform.
+
+    Rows marked "all" or the given platform must equal the SBOM, both ways. A
+    row marked for another platform is ignored here, but its mark must match
+    the lock, so a row cannot hide by claiming the wrong platform.
+    """
+    platforms = lock_platforms(lock_path)
+    expected = {
+        (c["name"], c.get("version", ""), licence_of(c),
+         platforms.get(re.sub(r"[-_.]+", "-", c["name"]).lower(), "all") if kind_of(c) == "python" else "all")
+        for c in components if kind_of(c) != "other"
+    }
+    expected = {tuple(_cell(x) for x in row) for row in expected}
+    listed = table_rows(have)
+    mine = {row for row in listed if row[3] in ("all", platform)}
+    problems = []
+    for name, version, lic, plat in sorted(expected - mine):
+        problems.append(f"SBOM component not in THIRD_PARTY_NOTICES.md for {platform}: {name} {version} | {lic} | {plat}")
+    for name, version, lic, plat in sorted(mine - expected):
+        problems.append(f"THIRD_PARTY_NOTICES.md row not in the {platform} SBOM: {name} {version} | {lic} | {plat}")
+    for name, version, lic, plat in sorted(listed):
+        key = re.sub(r"[-_.]+", "-", name).lower()
+        if plat not in ("all", "windows"):
+            problems.append(f"THIRD_PARTY_NOTICES.md row has unknown platform {plat!r}: {name} {version}")
+        elif key in platforms and platforms[key] != plat:
+            problems.append(f"THIRD_PARTY_NOTICES.md marks {name} as {plat} but requirements.lock.txt says {platforms[key]}")
+    return problems
 
 
 def notices(args: argparse.Namespace) -> int:
@@ -262,28 +336,14 @@ def notices(args: argparse.Namespace) -> int:
         print(f"wrote {NOTICES}")
         return 0
     have = NOTICES.read_text(encoding="utf-8") if NOTICES.exists() else ""
-    have_rows = {tuple(c.strip() for c in line.strip("| \n").split("|")[:3]) for line in have.splitlines() if line.startswith("| ")}
-    problems = []
-    for comp in components:
-        if kind_of(comp) == "other":
-            continue
-        row = (_cell(comp["name"]), _cell(comp.get("version", "")), _cell(licence_of(comp)))
-        if row not in have_rows:
-            problems.append(f"SBOM component missing from THIRD_PARTY_NOTICES.md: {' | '.join(row)}")
-    if not problems and text != have:
-        # Extra rows are allowed only for the other platform. Anything else is drift.
-        regenerated_rows = {tuple(c.strip() for c in line.strip("| \n").split("|")[:3]) for line in text.splitlines() if line.startswith("| ")}
-        extra = sorted(have_rows - regenerated_rows - {("Name", "Version", "Licence"), ("---", "---", "---")})
-        lock = (ROOT / "requirements.lock.txt").read_text(encoding="utf-8")
-        for name, version, _ in extra:
-            if not re.search(rf"^{re.escape(name)}=={re.escape(version)}\s*;", lock, re.M | re.I):
-                problems.append(f"THIRD_PARTY_NOTICES.md lists {name} {version}, which is not in the SBOM or a platform-marked lock line")
+    platform = args.platform or current_platform()
+    problems = compare(components, have, platform)
     for line in problems:
         print(line)
     if problems:
         print("Regenerate with: python tools/sbom.py notices --sbom <file> --write")
         return 1
-    print("THIRD_PARTY_NOTICES.md matches the SBOM.")
+    print(f"THIRD_PARTY_NOTICES.md matches the {platform} SBOM.")
     return 0
 
 
@@ -297,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     b.set_defaults(func=build)
     n = sub.add_parser("notices", help="write or check THIRD_PARTY_NOTICES.md")
     n.add_argument("--sbom", action="append", required=True)
+    n.add_argument("--platform", choices=["windows", "linux"], help="platform of the SBOM (default: this one)")
     group = n.add_mutually_exclusive_group(required=True)
     group.add_argument("--write", action="store_true")
     group.add_argument("--check", action="store_true")
