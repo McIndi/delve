@@ -200,11 +200,12 @@ class TestBootstrap(unittest.TestCase):
     def test_assert_clean_tree_ignores_dotfiles_inside_python(self):
         root = self.tmp_path / "treepy"
         python_dir = self.make_full_runtime(root)
-        (python_dir / "Lib").mkdir(exist_ok=True)
-        (python_dir / "Lib" / ".gitignore").write_text("x")
+        (python_dir / self.LIB).mkdir(exist_ok=True)
+        (python_dir / self.LIB / ".gitignore").write_text("x")
         bootstrap.assert_clean_tree(root)
 
     PLAT = bootstrap.get_platform()[0]
+    LIB = "Lib" if PLAT == "windows" else "lib"
 
     def make_full_runtime(self, root):
         python_dir = root / "python"
@@ -220,12 +221,12 @@ class TestBootstrap(unittest.TestCase):
     def test_runtime_subtree_is_validated_before_archiving(self):
         root = self.tmp_path / "full"
         python_dir = self.make_full_runtime(root)
-        (python_dir / "Lib").mkdir(exist_ok=True)
-        (python_dir / "Lib" / ".gitignore").write_text("package dotfile is fine")
+        (python_dir / self.LIB).mkdir(exist_ok=True)
+        (python_dir / self.LIB / ".gitignore").write_text("package dotfile is fine")
         bootstrap.assert_clean_tree(root)
-        for planted in (python_dir / ".env", python_dir / "Lib" / ".venv", python_dir / "Lib" / "run.log",
-                        python_dir / "Lib" / ".sbom-tools", python_dir / "Lib" / ".env.local",
-                        python_dir / "Lib" / ".pytest_cache", python_dir / "stray-top-level.txt"):
+        for planted in (python_dir / ".env", python_dir / self.LIB / ".venv", python_dir / self.LIB / "run.log",
+                        python_dir / self.LIB / ".sbom-tools", python_dir / self.LIB / ".env.local",
+                        python_dir / self.LIB / ".pytest_cache", python_dir / "stray-top-level.txt"):
             if planted.suffix in (".log", ".txt") or planted.name.startswith(".env"):
                 planted.write_text("x")
             else:
