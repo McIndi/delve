@@ -391,13 +391,24 @@ def main(argv=None):
                 }
                 data_file.write_text(json.dumps(file_positions))
 
+    # The durable checkpoint (file_positions, saved to data_file) only moves
+    # when the sender reports a delivered batch. read_positions is how far this
+    # process has read, so it can keep reading while a batch is being retried.
+    read_positions = {
+        str(filename): file_positions[str(filename)]["current_position"]
+        for filename in filenames
+    }
+    generations = {str(filename): 0 for filename in filenames}
+
     event_queue = multiprocessing.Queue(maxsize=max_queue_size)
     logging_queue = multiprocessing.Queue(maxsize=max_queue_size)
+    ack_queue = multiprocessing.Queue()
     sender_process = multiprocessing.Process(
         target=send_to_delve,
         args=(
             event_queue,
             logging_queue,
+            ack_queue,
             url,
             verify,
             auth_spec,
@@ -421,6 +432,7 @@ def main(argv=None):
     # MAIN PROGRAM LOOP
     while True:
         found_data = False
+        apply_acks(ack_queue, file_positions, generations, data_file)
         for filename in filenames:
             while not logging_queue.empty():
                 level, message = logging_queue.get()
@@ -428,7 +440,7 @@ def main(argv=None):
                 log.log(level=level, msg=message)
 
             log.debug(f"Reading {filename=}")
-            current_position = file_positions[str(filename)]["current_position"]
+            current_position = read_positions[str(filename)]
             log.debug(f"Found {current_position=}")
             try:
                 size = filename.stat().st_size
@@ -446,6 +458,10 @@ def main(argv=None):
                 while filename.stat().st_size < 256:
                     log.info(f"Waiting for {filename=} to reach at least 256 bytes")
                     sleep(0.1)
+                current_position = 0
+                read_positions[str(filename)] = 0
+                # Batches already queued for the old content must not move the checkpoint.
+                generations[str(filename)] += 1
                 file_positions[str(filename)] = {
                     "current_position": 0,
                     "hash": hashlib.sha256(filename.open('rb').read(256)).hexdigest(),
@@ -471,13 +487,11 @@ def main(argv=None):
                         "sourcetype": sourcetype,
                         "text": line,
                     }
-                    event_queue.put(item)
                     current_position = fin.tell()
+                    event_queue.put((item, str(filename), generations[str(filename)], current_position))
                     log.debug(f"Now {current_position=}")
             
-            file_positions[str(filename)]["current_position"] = current_position
-            log.info(f"Writing to {data_file=}")
-            data_file.write_text(json.dumps(file_positions))
+            read_positions[str(filename)] = current_position
             log.debug(f"Checking {logging_queue=} for log messages")
             while not logging_queue.empty():
                 level, message = logging_queue.get()
@@ -505,7 +519,92 @@ def build_auth(auth_spec):
     return requests.auth.HTTPBasicAuth(auth_spec["username"], auth_spec["password"])
 
 
-def send_to_delve(event_queue, logging_queue, url, verify, auth_spec, batch_size):
+RETRY_BASE_DELAY = 1  # seconds
+RETRY_MAX_DELAY = 60  # seconds, cap for the backoff when the server gives no Retry-After
+RETRY_AFTER_CAP = 3600  # seconds, longest Retry-After we honour
+REQUEST_TIMEOUT = 60  # seconds
+
+
+def retry_delay(response, attempt):
+    """Seconds to wait before the next try.
+
+    Uses the Retry-After header (seconds) when the server sent one, otherwise
+    doubles from RETRY_BASE_DELAY up to RETRY_MAX_DELAY.
+    """
+    if response is not None:
+        try:
+            wait = float(response.headers.get("Retry-After"))
+        except (TypeError, ValueError):
+            wait = None
+        if wait is not None and wait >= 0:
+            return min(wait, RETRY_AFTER_CAP)
+    return min(RETRY_MAX_DELAY, RETRY_BASE_DELAY * 2 ** attempt)
+
+
+def deliver_batch(session, url, events, logging_queue, sleep_fn=sleep):
+    """Post ``events`` until the server accepts them (2xx).
+
+    A 429, any other error status, or a network error keeps the batch and
+    tries again after a delay. Nothing is dropped. A batch the server will
+    never accept (for example a 400) is retried forever and logged each time,
+    so the problem is visible instead of silently losing events.
+    """
+    attempt = 0
+    while True:
+        response = None
+        try:
+            response = session.post(url, json=events, timeout=REQUEST_TIMEOUT)
+        except Exception as e:
+            logging_queue.put((logging.ERROR, f"Request to delve failed: {e!r}"))
+        else:
+            if 200 <= response.status_code < 300:
+                logging_queue.put((logging.INFO, f"Received {response=} from delve"))
+                return
+            logging_queue.put((
+                logging.WARNING,
+                f"Delve returned {response.status_code}, keeping {len(events)} events to retry",
+            ))
+        delay = retry_delay(response, attempt)
+        logging_queue.put((logging.INFO, f"Retrying in {delay} seconds"))
+        sleep_fn(delay)
+        attempt += 1
+
+
+def send_batch(session, url, batch, ack_queue, logging_queue, sleep_fn=sleep):
+    """Deliver a batch of (event, filename, generation, end_position), then report it.
+
+    The ack is only put on ``ack_queue`` once delivery worked, and it is what
+    lets the main process move the saved file position.
+    """
+    deliver_batch(session, url, [entry[0] for entry in batch], logging_queue, sleep_fn)
+    ends = {}
+    for _, filename, generation, end in batch:
+        key = (filename, generation)
+        ends[key] = max(end, ends.get(key, 0))
+    for (filename, generation), end in ends.items():
+        ack_queue.put((filename, generation, end))
+
+
+def apply_acks(ack_queue, file_positions, generations, data_file):
+    """Move saved file positions forward for delivered batches and write them."""
+    changed = False
+    while True:
+        try:
+            filename, generation, end = ack_queue.get_nowait()
+        except queue.Empty:
+            break
+        entry = file_positions.get(filename)
+        if entry is None or generations.get(filename) != generation:
+            continue  # the file was rolled since this batch was read
+        if end > entry["current_position"]:
+            entry["current_position"] = end
+            changed = True
+    if changed:
+        data_file.write_text(json.dumps(file_positions))
+    return changed
+
+
+def send_to_delve(event_queue, logging_queue, ack_queue, url, verify, auth_spec, batch_size):
     timeout = 1 # seconds
     session = requests.Session()
     session.verify = verify
@@ -513,38 +612,19 @@ def send_to_delve(event_queue, logging_queue, url, verify, auth_spec, batch_size
     current_batch = []
     logging_queue.put((logging.DEBUG, "Sender process entering main loop."))
     while True:
-        while len(current_batch) < batch_size:
-            logging_queue.put((logging.DEBUG, f"{len(current_batch)=} less than {batch_size=}"))
-            try:
-                item = event_queue.get(timeout=timeout)
-                logging_queue.put((logging.DEBUG, f"Found {item=}"))
-                current_batch.append(item)
-
-            except queue.Empty:
-                logging_queue.put((logging.DEBUG, f"Event queue is empty"))
-                if len(current_batch) > 0:
-                    logging_queue.put((logging.INFO, "Sending request to delve"))
-                    try:
-                        response = session.post(
-                            url,
-                            json=current_batch,
-                        )
-                        logging_queue.put((logging.DEBUG, f"Found {response.text}"))
-                    except Exception as e:
-                        logging_queue.put((logging.ERROR, f"Found exception: {e=}"))
-                        raise
-                    logging_queue.put((logging.INFO, f"Received {response=} from delve"))
-                    current_batch.clear()
-                sleep(0.25)
-        if len(current_batch) > 0:
+        try:
+            current_batch.append(event_queue.get(timeout=timeout))
+        except queue.Empty:
+            logging_queue.put((logging.DEBUG, "Event queue is empty"))
+        else:
+            if len(current_batch) < batch_size:
+                continue
+        if current_batch:
             logging_queue.put((logging.INFO, "Sending request to delve"))
-            response = session.post(
-                url,
-                json=current_batch,
-            )
-            logging_queue.put((logging.INFO, f"Received {response=} from delve"))
+            send_batch(session, url, current_batch, ack_queue, logging_queue)
             current_batch.clear()
-        
+
+
 if __name__ == "__main__":
     log = logging.getLogger(__name__)
     try:
