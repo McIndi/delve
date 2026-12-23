@@ -94,6 +94,24 @@ Delve has several specific configuration options that you can set in `settings.p
 - **DELVE_SERVICE_COMMANDS**: The commands specifying the processes for the Delve Supervisor Service to spawn and keep alive.
 - **DELVE_SERVICE_INTERVAL**: The number of seconds to sleep before the next check on the processes for the Delve Supervisor Service.
 
+## REST API rate limits
+
+The REST API under `/api/` and the `ingress/` endpoint are rate limited. Limits are set with environment variables:
+
+- **DELVE_API_THROTTLE_ANON**: Limit per client IP for requests without a logged-in user. Default `60/min`. The format is `count/period`, where period is `sec`, `min`, `hour` or `day`.
+- **DELVE_API_THROTTLE_USER**: Limit per authenticated user. Default `600/min`.
+- **DELVE_API_THROTTLE_NUM_PROXIES**: How many reverse proxies sit in front of Delve. Default `0`.
+
+When a client goes over its limit, the API answers `429 Too Many Requests` with a `Retry-After` header.
+
+**Failed Basic auth.** Each wrong password sent with HTTP Basic auth counts against the anon limit of the client IP. Once the IP has used up its allowance, Basic credentials from that IP are refused with 429 before they are checked, so a correct guess is not accepted either. With the defaults, one IP gets 60 wrong passwords per minute. Requests with no credentials at all get 401 at the permission check and are not counted.
+
+**Defaults.** 60/min for anonymous clients is one request per second, far above what a person or script needs to log in. 600/min per user is ten requests per second, which the web UI does not reach. Each `ingress/` POST counts against the user the request authenticates as. Ingest clients using the JWT service account (`DELVE_INGEST_ENABLED`) all share one user, so they share one 600/min budget. Raise `DELVE_API_THROTTLE_USER` if you ingest faster than 10 events per second through the API.
+
+**Client IP behind a proxy.** With `DELVE_API_THROTTLE_NUM_PROXIES=0`, Delve uses the socket address and ignores `X-Forwarded-For`, so clients cannot dodge the limit by changing that header. If Delve runs behind a reverse proxy, every client then looks like the proxy and shares one anon bucket. Set the value to the number of proxies (usually `1`) so the real client address is read from `X-Forwarded-For`. Only do this if the proxy overwrites or appends to that header.
+
+**Cache and multiple processes.** Counters are kept in the Django cache. Delve does not set `CACHES`, so it uses Django's default local-memory cache. That cache is per process and is lost on restart. `manage.py serve` runs one process with many threads, so the limit is exact in the default Docker setup. If you run several Delve web processes (for example behind a load balancer), each process counts on its own, and the effective limit is the setting times the number of processes. To get one shared count, configure a shared cache such as Redis or Memcached, or the database cache backend, in `CACHES`.
+
 ## The request search command
 
 The `request` search command fetches URLs on behalf of a user, so it is restricted in two ways.

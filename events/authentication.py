@@ -34,8 +34,13 @@ from datetime import datetime, timezone
 from django.conf import settings
 from django.contrib.auth import get_user_model
 
-from rest_framework.authentication import BaseAuthentication, get_authorization_header
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.authentication import (
+    BaseAuthentication,
+    BasicAuthentication,
+    get_authorization_header,
+)
+from rest_framework.exceptions import AuthenticationFailed, Throttled
+from rest_framework.throttling import AnonRateThrottle
 
 from mozilla_django_oidc.auth import OIDCAuthenticationBackend
 
@@ -166,3 +171,57 @@ class IngestJWTAuthentication(BaseAuthentication):
         if not user.is_active:
             raise AuthenticationFailed('Ingest service user is disabled.')
         return user
+
+
+class _AuthFailureThrottle(AnonRateThrottle):
+    """Counts failed Basic auth attempts in the same bucket as anonymous requests.
+
+    DRF checks authentication before throttles, so a request with a wrong
+    password raises before any throttle runs and is never counted. This class
+    keys on the client IP exactly like ``AnonRateThrottle`` and does not touch
+    ``request.user`` (which would start authentication again).
+    """
+
+    def _key(self, request):
+        return self.cache_format % {'scope': self.scope, 'ident': self.get_ident(request)}
+
+    def _history(self, request):
+        history = self.cache.get(self._key(request), [])
+        cutoff = self.timer() - self.duration
+        return [stamp for stamp in history if stamp > cutoff]
+
+    def is_blocked(self, request):
+        return len(self._history(request)) >= self.num_requests
+
+    def wait_time(self, request):
+        history = self._history(request)
+        if not history:
+            return None
+        return self.duration - (self.timer() - history[-1])
+
+    def record(self, request):
+        history = self._history(request)
+        history.insert(0, self.timer())
+        self.cache.set(self._key(request), history, self.duration)
+
+
+class ThrottledBasicAuthentication(BasicAuthentication):
+    """Basic auth where wrong passwords count against the anon rate limit.
+
+    Once a client IP has used up its anon allowance, Basic credentials are
+    refused with 429 before they are checked, so a correct guess is not
+    accepted after the limit is hit.
+    """
+
+    def authenticate(self, request):
+        header = get_authorization_header(request).split()
+        if not header or header[0].lower() != b'basic':
+            return super().authenticate(request)
+        throttle = _AuthFailureThrottle()
+        if throttle.is_blocked(request):
+            raise Throttled(wait=throttle.wait_time(request))
+        try:
+            return super().authenticate(request)
+        except AuthenticationFailed:
+            throttle.record(request)
+            raise
