@@ -5,3 +5,44 @@
 from django.test import TestCase
 
 # Create your tests here.
+
+
+class ContentSecurityPolicyTests(TestCase):
+    """Pages must send a policy that blocks inline script."""
+
+    def assert_blocks_inline_script(self, response):
+        policy = response.headers.get("Content-Security-Policy", "")
+        directives = {
+            d.split()[0]: d.split()[1:] for d in policy.split(";") if d.strip()
+        }
+        self.assertEqual(directives.get("script-src"), ["'self'"])
+        self.assertNotIn("unsafe-inline", policy)
+        self.assertNotIn("unsafe-eval", policy)
+
+    def test_login_page_sends_policy(self):
+        response = self.client.get("/accounts/login/")
+        self.assertEqual(response.status_code, 200)
+        self.assert_blocks_inline_script(response)
+
+    def test_admin_login_sends_policy_and_has_no_inline_script(self):
+        response = self.client.get("/admin/login/")
+        self.assertEqual(response.status_code, 200)
+        self.assert_blocks_inline_script(response)
+        import re
+        inline = re.findall(
+            r"<script(?![^>]*\bsrc=)(?![^>]*application/json)[^>]*>",
+            response.content.decode(),
+        )
+        self.assertEqual(inline, [])
+
+    def test_browsable_api_has_no_inline_handlers(self):
+        from django.contrib.auth import get_user_model
+        import re
+        get_user_model().objects.create_user("csp-user", password="pw-csp-1234")
+        self.client.login(username="csp-user", password="pw-csp-1234")
+        response = self.client.get("/api/", HTTP_ACCEPT="text/html")
+        self.assertEqual(response.status_code, 200)
+        self.assert_blocks_inline_script(response)
+        html = response.content.decode()
+        self.assertEqual(re.findall(r"\son[a-z]+\s*=", html), [])
+        self.assertIn('id="logoutForm"', html)

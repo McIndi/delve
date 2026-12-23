@@ -56,6 +56,11 @@ The stock search commands check every field name before they build a query.
 - The shared read permission is the one deliberate exception to the owner rule, for events only. Writes after such a search act on the caller's own events.
 - `qs_update` may not change `user` or `id` unless the caller is a superuser. A superuser may assign a new owner; the rows selected are still the caller's own.
 
+## Content-Security-Policy
+Delve sends a `Content-Security-Policy` header on responses that pass through the Django CSP middleware: `script-src 'self'; object-src 'none'; base-uri 'self'`. Only scripts served from your Delve host can run. Inline scripts, inline event handlers (`onclick=` and similar), `javascript:` links and plugins are blocked, so a missed escaping bug is much harder to turn into running script. The policy has no rule for styles, images or fonts.
+
+The header comes from Django's `ContentSecurityPolicyMiddleware` and the `SECURE_CSP` setting in `delve/settings.py`. This needs Django 6.0 or higher. The Delve pages, the Django admin and the REST API pages need no exception. If you add templates or admin widgets of your own, keep scripts in static files. Do not add `'unsafe-inline'` to `script-src`; that removes the protection.
+
 ## Reporting a Security Problem
 Report problems privately, not in a public issue. The McIndi organization security policy applies: use GitHub private vulnerability reporting for this repository, or email security@mcindi.com.
 
