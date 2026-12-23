@@ -108,6 +108,14 @@ python utilities/cli/tail-files.py "/var/log/*.log"
 ### Additional Information
 The file-tail utility maintains the position of the last read entry in each monitored log file. This information is stored in a JSON file (`utilities/_data/tail-files.json`) to ensure that the utility can resume from where it left off in case of a restart.
 
+#### Delivery guarantees
+
+- **At least once for data that is still in the file.** The saved position moves forward only after the Delve server accepts a batch. If the shipper stops, or the server stays down, after a restart it reads again from the last saved position. If a crash happens after Delve stored a batch but before the position was saved, that batch is sent again, so **events can be duplicated**. Events are not skipped.
+- **Throttled or failed batches are kept.** On HTTP 429, 5xx, 401, 403, 408, a network error or a redirect, the shipper keeps the batch and tries again. It waits for the `Retry-After` header (seconds or an HTTP date, up to one hour), or backs off from 1 up to 60 seconds. Redirects are not followed, so credentials are never sent to another host. Other 4xx answers (for example 400 or 413) will not succeed on a retry. The shipper writes that batch to `utilities/_data/tail-files.deadletter.jsonl`, logs an error, and goes on, so one bad batch does not stop all files. Review that file and remove it when handled. It is not replayed automatically.
+- **Rotated files.** A file counts as rotated when it is shorter than the saved position or when its first 256 bytes changed. The shipper then reads the new file from the start. Events from the old file that were not yet delivered are not read again. They can be lost if the shipper stops or crashes before they are delivered, unless the old file is still at the same path. The shipper keeps no copy of rotated data. Files under 256 bytes are not read until they reach 256 bytes.
+- **Stopping.** On Ctrl+C or SIGTERM the shipper stops reading, tries for up to 30 seconds to deliver what is queued, then exits. Anything not delivered is sent on the next start.
+- **Limits.** A line longer than 1,000,000 characters is cut to that length and the rest of the line is skipped. A damaged checkpoint file is kept as `tail-files.json.corrupt` and all files are read again from the start, which can duplicate events.
+
 The utility batches events to improve performance. You can configure the batch size and the maximum queue size using the `--batch-size` and `--max-queue-size` arguments, respectively.
 
 ## Syslog (UDP/TCP/TLS)

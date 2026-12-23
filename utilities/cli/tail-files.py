@@ -7,6 +7,8 @@ through the delve REST API.
 """
 import os
 import sys
+import math
+import signal
 import glob
 import json
 import queue
@@ -18,10 +20,13 @@ import logging.config
 import argparse
 import threading
 from pathlib import Path
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import multiprocessing
 from time import (
     time,
     sleep,
+    monotonic,
 )
 
 import requests
@@ -368,28 +373,18 @@ def main(argv=None):
 
     # INITIALIZE FILE POSITION DATA
     data_file = DATA_DIRECTORY.joinpath("tail-files.json")
+    dead_letter_file = data_file.with_name("tail-files.deadletter.jsonl")
     log.debug(f"Found {data_file=}")
-    if data_file.exists():
-        log.debug(f"{data_file=} exists")
-        file_positions = json.loads(data_file.read_text())
-    else:
-        log.debug(f"{data_file=} does not exist")
-        file_positions = {}
-        data_file.write_text(json.dumps(file_positions))
+    file_positions = load_checkpoint(data_file, log)
 
     filenames = []
     for pattern in patterns:
         for filename in glob.iglob(pattern):
-            filename = Path(filename)
-            filenames.append(filename.absolute())
-            if str(filename) not in file_positions:
-                while filename.stat().st_size < 256:
-                    sleep(0.1)
-                file_positions[str(filename.absolute())] = {
-                    "current_position": 0,
-                    "hash": hashlib.sha256(filename.open('rb').read(256)).hexdigest(),
-                }
-                data_file.write_text(json.dumps(file_positions))
+            filename = Path(filename).absolute()
+            filenames.append(filename)
+            # hash None: the file fingerprint is taken once it has 256 bytes.
+            file_positions.setdefault(str(filename), {"current_position": 0, "hash": None})
+    save_checkpoint(data_file, file_positions)
 
     # The durable checkpoint (file_positions, saved to data_file) only moves
     # when the sender reports a delivered batch. read_positions is how far this
@@ -402,9 +397,19 @@ def main(argv=None):
 
     event_queue = multiprocessing.Queue(maxsize=max_queue_size)
     logging_queue = multiprocessing.Queue(maxsize=max_queue_size)
-    ack_queue = multiprocessing.Queue()
+    ack_queue = multiprocessing.Queue(maxsize=ACK_QUEUE_SIZE)
+    stop_event = multiprocessing.Event()  # tells the sender to drain and exit
+    stopping = threading.Event()  # tells this process to stop reading
+
+    def _request_stop(signum, frame):
+        stopping.set()
+
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _request_stop)
+
     sender_process = multiprocessing.Process(
-        target=send_to_delve,
+        target=sender_process_main,
         args=(
             event_queue,
             logging_queue,
@@ -413,94 +418,107 @@ def main(argv=None):
             verify,
             auth_spec,
             batch_size,
+            dead_letter_file,
+            stop_event,
         ),
         daemon=True,
     )
     sender_process.start()
-    def _terminate_sender():
-        sender_process.terminate()
-        sleep(5)
-        sender_process.close()
-    atexit.register(_terminate_sender)
 
-    sleep(1)
-    while not logging_queue.empty():
-        level, message = logging_queue.get()
-        log.debug(f"Found {level=}, {message=}")
-        log.log(level=level, msg=message)
+    def pump():
+        """Print the sender's log lines and move checkpoints for delivered batches."""
+        drain_log_queue(logging_queue, log)
+        apply_acks(ack_queue, file_positions, generations, data_file)
+
+    def put_event(entry):
+        # Never block for good: while the sender is stuck retrying, keep
+        # draining its log lines and acks, and give up when asked to stop.
+        while not stopping.is_set():
+            try:
+                event_queue.put(entry, timeout=1)
+                return True
+            except queue.Full:
+                pump()
+        return False
+
+    stopping.wait(1)
+    pump()
 
     # MAIN PROGRAM LOOP
-    while True:
+    while not stopping.is_set():
         found_data = False
-        apply_acks(ack_queue, file_positions, generations, data_file)
+        pump()
         for filename in filenames:
-            while not logging_queue.empty():
-                level, message = logging_queue.get()
-                log.debug(f"Found {level=}, {message=}")
-                log.log(level=level, msg=message)
-
+            if stopping.is_set():
+                break
+            key = str(filename)
             log.debug(f"Reading {filename=}")
-            current_position = read_positions[str(filename)]
-            log.debug(f"Found {current_position=}")
             try:
                 size = filename.stat().st_size
-            except:
+            except OSError:
                 log.exception(f"{filename=} not found, could be rolling. Will circle back to it.")
-                sleep(0.1)
                 continue
+            fp = fingerprint(filename)
+            if fp is None:
+                log.debug(f"Waiting for {filename=} to reach at least {FINGERPRINT_BYTES} bytes")
+                continue
+            entry = file_positions[key]
+            current_position = read_positions[key]
+            if entry["hash"] is None:
+                entry["hash"] = fp
+                save_checkpoint(data_file, file_positions)
+            elif is_rotated(entry["hash"], fp, current_position, size):
+                log.info(f"{filename=} was rolled or replaced, reading it from the start")
+                current_position = 0
+                read_positions[key] = 0
+                # Batches already queued for the old content must not move the checkpoint.
+                generations[key] += 1
+                file_positions[key] = {"current_position": 0, "hash": fp}
+                save_checkpoint(data_file, file_positions)
             if current_position == size:
-                # No new data
                 log.debug(f"No new data for {filename=}")
                 continue
-            found_data = True
-            if current_position > size:
-                log.info(f"Found {current_position=}")
-                while filename.stat().st_size < 256:
-                    log.info(f"Waiting for {filename=} to reach at least 256 bytes")
-                    sleep(0.1)
-                current_position = 0
-                read_positions[str(filename)] = 0
-                # Batches already queued for the old content must not move the checkpoint.
-                generations[str(filename)] += 1
-                file_positions[str(filename)] = {
-                    "current_position": 0,
-                    "hash": hashlib.sha256(filename.open('rb').read(256)).hexdigest(),
-                }
-                log.debug(f"Writing file positions {data_file=}")
-                data_file.write_text(json.dumps(file_positions))
-            with filename.open("r") as fin:
-                log.debug(f"Opened {filename=} for reading, seeking to {current_position=}")
-                fin.seek(current_position)
-                while True:
-                    line = fin.readline()
-                    if not line:
-                        break
-                    while not ("\n" in line) and not ("\r" in line):
-                        # Don't have a whole line yet
-                        sleep(0.1)
-                        line += fin.readline()
-                    log.info(f"Found {line=}")
-                    item = {
-                        "index": index,
-                        "host": host,
-                        "source": str(filename),
-                        "sourcetype": sourcetype,
-                        "text": line,
-                    }
-                    current_position = fin.tell()
-                    event_queue.put((item, str(filename), generations[str(filename)], current_position))
-                    log.debug(f"Now {current_position=}")
-            
-            read_positions[str(filename)] = current_position
-            log.debug(f"Checking {logging_queue=} for log messages")
-            while not logging_queue.empty():
-                level, message = logging_queue.get()
-                log.debug(f"Found {level=}, {message=}")
-                log.log(level=level, msg=message)
+            log.debug(f"Found {current_position=}")
+            try:
+                with filename.open("r") as fin:
+                    fin.seek(current_position)
+                    for line, end in read_complete_lines(fin, MAX_RECORD_CHARS, log.warning):
+                        item = {
+                            "index": index,
+                            "host": host,
+                            "source": key,
+                            "sourcetype": sourcetype,
+                            "text": line,
+                        }
+                        if not put_event((item, key, generations[key], end)):
+                            break
+                        current_position = end
+                        found_data = True
+            except OSError:
+                log.exception(f"Could not read {filename=}, will try again")
+                continue
+            read_positions[key] = current_position
 
         if not found_data:
             log.debug(f"No new data in any monitored file, sleeping for {delay=}")
-            sleep(delay)
+            stopping.wait(delay)
+
+    # SHUTDOWN: give the sender a bounded time to deliver what is queued, then stop it.
+    log.info(f"Stopping. Waiting up to {DRAIN_TIMEOUT} seconds for queued events to be delivered")
+    stop_event.set()
+    deadline = monotonic() + DRAIN_TIMEOUT + 5
+    while sender_process.is_alive() and monotonic() < deadline:
+        pump()
+        sender_process.join(0.5)
+    if sender_process.is_alive():
+        log.warning("Sender did not finish in time, stopping it. Undelivered events are sent on the next start.")
+        sender_process.terminate()
+        sender_process.join(5)
+    pump()
+    for q in (event_queue, logging_queue, ack_queue):
+        q.cancel_join_thread()
+    log.info("Stopped")
+    return 0
 
 def build_auth(auth_spec):
     """Build a requests auth object from a plain, picklable spec.
@@ -523,66 +541,264 @@ RETRY_BASE_DELAY = 1  # seconds
 RETRY_MAX_DELAY = 60  # seconds, cap for the backoff when the server gives no Retry-After
 RETRY_AFTER_CAP = 3600  # seconds, longest Retry-After we honour
 REQUEST_TIMEOUT = 60  # seconds
+DRAIN_TIMEOUT = 30  # seconds to deliver queued events when stopping
+ACK_QUEUE_SIZE = 1000  # delivery reports kept at most. A dropped one only delays the checkpoint.
+MAX_RECORD_CHARS = 1_000_000  # longer lines are cut to this length
+FINGERPRINT_BYTES = 256
+
+DELIVERED = "delivered"
+DEAD_LETTERED = "dead-lettered"
+STOPPED = "stopped"
+
+# 4xx answers that mean "try again later". 401 and 403 are included because a
+# wrong or expired credential is fixed by the operator, and the events must
+# wait for that instead of being parked in the dead-letter file.
+RETRYABLE_CLIENT_ERRORS = {401, 403, 408, 429}
+
+
+def _log(logging_queue, level, message):
+    """Put a log line for the main process. Never blocks: a full queue drops the line."""
+    try:
+        logging_queue.put_nowait((level, message))
+    except queue.Full:
+        pass
+
+
+def drain_log_queue(logging_queue, log):
+    while True:
+        try:
+            level, message = logging_queue.get_nowait()
+        except queue.Empty:
+            return
+        log.log(level, message)
+
+
+def parse_retry_after(value, now=None):
+    """Seconds from a Retry-After header (a number of seconds or an HTTP date), or None."""
+    if value is None:
+        return None
+    value = str(value).strip()
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(value)
+        except (TypeError, ValueError, IndexError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        now = now or datetime.now(timezone.utc)
+        return max(0.0, (when - now).total_seconds())
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return seconds
 
 
 def retry_delay(response, attempt):
     """Seconds to wait before the next try.
 
-    Uses the Retry-After header (seconds) when the server sent one, otherwise
-    doubles from RETRY_BASE_DELAY up to RETRY_MAX_DELAY.
+    Uses the Retry-After header when the server sent one (capped), otherwise
+    doubles from RETRY_BASE_DELAY up to RETRY_MAX_DELAY. The exponent is
+    capped first so a long outage cannot make the number huge.
     """
     if response is not None:
-        try:
-            wait = float(response.headers.get("Retry-After"))
-        except (TypeError, ValueError):
-            wait = None
-        if wait is not None and wait >= 0:
+        wait = parse_retry_after(response.headers.get("Retry-After"))
+        if wait is not None:
             return min(wait, RETRY_AFTER_CAP)
-    return min(RETRY_MAX_DELAY, RETRY_BASE_DELAY * 2 ** attempt)
+    return min(RETRY_MAX_DELAY, RETRY_BASE_DELAY * 2 ** min(attempt, 16))
 
 
-def deliver_batch(session, url, events, logging_queue, sleep_fn=sleep):
-    """Post ``events`` until the server accepts them (2xx).
+def is_permanent_error(status_code):
+    """A 4xx answer that sending the same batch again will not fix."""
+    return 400 <= status_code < 500 and status_code not in RETRYABLE_CLIENT_ERRORS
 
-    A 429, any other error status, or a network error keeps the batch and
-    tries again after a delay. Nothing is dropped. A batch the server will
-    never accept (for example a 400) is retried forever and logged each time,
-    so the problem is visible instead of silently losing events.
+
+def write_dead_letter(path, events, status_code):
+    """Append the events of a rejected batch to the dead-letter file. True if saved."""
+    try:
+        with open(path, "a", encoding="utf-8") as fout:
+            stamp = datetime.now(timezone.utc).isoformat()
+            for event in events:
+                fout.write(json.dumps({"time": stamp, "status": status_code, "event": event}) + "\n")
+            fout.flush()
+            os.fsync(fout.fileno())
+    except OSError:
+        return False
+    return True
+
+
+def deliver_batch(session, url, events, logging_queue, sleep_fn=sleep, give_up=None, dead_letter_file=None):
+    """Post ``events`` until the server accepts them.
+
+    Returns DELIVERED for a 2xx answer, DEAD_LETTERED when the server refused the
+    batch for good (a 4xx that is not in RETRYABLE_CLIENT_ERRORS) and it was saved
+    to ``dead_letter_file``, or STOPPED when ``give_up()`` says to stop trying.
+    A 429, a 5xx, a network error or a redirect keeps the batch and tries again
+    after a delay. Redirects are not followed, so credentials are never sent to
+    another host.
     """
     attempt = 0
     while True:
         response = None
         try:
-            response = session.post(url, json=events, timeout=REQUEST_TIMEOUT)
+            response = session.post(
+                url, json=events, timeout=REQUEST_TIMEOUT, allow_redirects=False
+            )
         except Exception as e:
-            logging_queue.put((logging.ERROR, f"Request to delve failed: {e!r}"))
+            _log(logging_queue, logging.ERROR, f"Request to delve failed: {e!r}")
         else:
-            if 200 <= response.status_code < 300:
-                logging_queue.put((logging.INFO, f"Received {response=} from delve"))
-                return
-            logging_queue.put((
-                logging.WARNING,
-                f"Delve returned {response.status_code}, keeping {len(events)} events to retry",
-            ))
+            status = response.status_code
+            if 200 <= status < 300:
+                _log(logging_queue, logging.INFO, f"Received {response=} from delve")
+                return DELIVERED
+            if is_permanent_error(status) and dead_letter_file is not None:
+                if write_dead_letter(dead_letter_file, events, status):
+                    _log(
+                        logging_queue, logging.ERROR,
+                        f"Delve refused {len(events)} events with {status}. "
+                        f"Saved them to {dead_letter_file} and moved on.",
+                    )
+                    return DEAD_LETTERED
+                _log(logging_queue, logging.ERROR, f"Could not write {dead_letter_file}, will retry")
+            elif 300 <= status < 400:
+                _log(
+                    logging_queue, logging.ERROR,
+                    f"Delve answered {status} (redirect to {response.headers.get('Location')}). "
+                    f"Redirects are not followed. Check the --server value.",
+                )
+            else:
+                _log(
+                    logging_queue, logging.WARNING,
+                    f"Delve returned {status}, keeping {len(events)} events to retry",
+                )
+        if give_up is not None and give_up():
+            _log(logging_queue, logging.WARNING, f"Giving up on {len(events)} events for now. They are sent on the next start.")
+            return STOPPED
         delay = retry_delay(response, attempt)
-        logging_queue.put((logging.INFO, f"Retrying in {delay} seconds"))
+        _log(logging_queue, logging.INFO, f"Retrying in {delay} seconds")
         sleep_fn(delay)
         attempt += 1
 
 
-def send_batch(session, url, batch, ack_queue, logging_queue, sleep_fn=sleep):
+def send_batch(session, url, batch, ack_queue, logging_queue, sleep_fn=sleep, give_up=None, dead_letter_file=None):
     """Deliver a batch of (event, filename, generation, end_position), then report it.
 
-    The ack is only put on ``ack_queue`` once delivery worked, and it is what
-    lets the main process move the saved file position.
+    The ack is only put on ``ack_queue`` once the batch is delivered or saved to
+    the dead-letter file. It is what lets the main process move the saved file
+    position. Returns the outcome of ``deliver_batch``.
     """
-    deliver_batch(session, url, [entry[0] for entry in batch], logging_queue, sleep_fn)
+    outcome = deliver_batch(
+        session, url, [entry[0] for entry in batch], logging_queue, sleep_fn, give_up, dead_letter_file
+    )
+    if outcome == STOPPED:
+        return outcome
     ends = {}
     for _, filename, generation, end in batch:
         key = (filename, generation)
         ends[key] = max(end, ends.get(key, 0))
     for (filename, generation), end in ends.items():
-        ack_queue.put((filename, generation, end))
+        try:
+            ack_queue.put_nowait((filename, generation, end))
+        except queue.Full:
+            # Later acks for the same file cover this one. At worst some events are sent twice after a restart.
+            _log(logging_queue, logging.WARNING, "Ack queue is full, delaying the checkpoint")
+    return outcome
+
+
+def fingerprint(path):
+    """Hash of the first 256 bytes of a file, or None while it is shorter than that."""
+    try:
+        with open(path, "rb") as fin:
+            head = fin.read(FINGERPRINT_BYTES)
+    except OSError:
+        return None
+    if len(head) < FINGERPRINT_BYTES:
+        return None
+    return hashlib.sha256(head).hexdigest()
+
+
+def is_rotated(saved_fingerprint, current_fingerprint, position, size):
+    """True if the file at this path is not the one the saved position belongs to."""
+    return saved_fingerprint != current_fingerprint or position > size
+
+
+def save_checkpoint(data_file, positions):
+    """Write the checkpoint so a crash leaves either the old or the new file, never half of one."""
+    tmp = data_file.with_name(data_file.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fout:
+        json.dump(positions, fout)
+        fout.flush()
+        os.fsync(fout.fileno())
+    os.replace(tmp, data_file)
+
+
+def load_checkpoint(data_file, log):
+    """Read the checkpoint. A missing, torn or corrupt file does not stop the shipper.
+
+    A file that cannot be read is kept as ``<name>.corrupt`` and the shipper
+    starts every file from the beginning (events may be sent twice, none are
+    skipped). Entries that are not valid are reset the same way.
+    """
+    try:
+        data_file.with_name(data_file.name + ".tmp").unlink()  # leftover of an interrupted save
+    except OSError:
+        pass
+    if not data_file.exists():
+        return {}
+    try:
+        raw = json.loads(data_file.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("checkpoint is not an object")
+    except (OSError, ValueError) as e:
+        log.error(f"Checkpoint {data_file} is unreadable ({e}). Keeping it as .corrupt and reading all files from the start.")
+        try:
+            os.replace(data_file, data_file.with_name(data_file.name + ".corrupt"))
+        except OSError:
+            pass
+        return {}
+    positions = {}
+    for key, entry in raw.items():
+        position = entry.get("current_position") if isinstance(entry, dict) else None
+        saved_hash = entry.get("hash") if isinstance(entry, dict) else None
+        if (
+            isinstance(position, int) and not isinstance(position, bool) and position >= 0
+            and (saved_hash is None or isinstance(saved_hash, str))
+        ):
+            positions[key] = {"current_position": position, "hash": saved_hash}
+        else:
+            log.warning(f"Checkpoint entry for {key} is invalid, reading that file from the start")
+    return positions
+
+
+def read_complete_lines(fin, max_chars=MAX_RECORD_CHARS, warn=None):
+    """Yield (line, end_offset) for each complete line from the current position.
+
+    A line at the end of the file without its newline yet is left for the next
+    pass, and the reader does not wait for it. A line longer than ``max_chars``
+    is cut to that length and the rest of it is skipped.
+    """
+    while True:
+        start = fin.tell()
+        line = fin.readline(max_chars + 1)
+        if not line:
+            return
+        if line.endswith("\n"):
+            yield line, fin.tell()
+            continue
+        if len(line) > max_chars:
+            while True:
+                chunk = fin.readline(65536)
+                if not chunk or chunk.endswith("\n"):
+                    break
+            if not chunk:
+                fin.seek(start)  # the end of the line is not written yet
+                return
+            if warn:
+                warn(f"Line over {max_chars} characters was cut")
+            yield line[:max_chars] + "\n", fin.tell()
+            continue
+        fin.seek(start)  # a partial line, wait for the rest
+        return
 
 
 def apply_acks(ack_queue, file_positions, generations, data_file):
@@ -600,34 +816,75 @@ def apply_acks(ack_queue, file_positions, generations, data_file):
             entry["current_position"] = end
             changed = True
     if changed:
-        data_file.write_text(json.dumps(file_positions))
+        save_checkpoint(data_file, file_positions)
     return changed
 
 
-def send_to_delve(event_queue, logging_queue, ack_queue, url, verify, auth_spec, batch_size):
+def sender_process_main(*args, **kwargs):
+    """Entry point of the sender process.
+
+    Ctrl+C and Ctrl+Break go to every process on the console. The sender
+    ignores them and stops only when the main process sets ``stop_event``,
+    after it has had the chance to deliver what is queued.
+    """
+    for name in ("SIGINT", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+    send_to_delve(*args, **kwargs)
+
+
+def send_to_delve(event_queue, logging_queue, ack_queue, url, verify, auth_spec, batch_size,
+                  dead_letter_file, stop_event, drain_timeout=DRAIN_TIMEOUT, session=None):
     timeout = 1 # seconds
-    session = requests.Session()
-    session.verify = verify
-    session.auth = build_auth(auth_spec)
+    if session is None:
+        session = requests.Session()
+        session.verify = verify
+        session.auth = build_auth(auth_spec)
+    state = {"deadline": None}
+
+    def give_up():
+        # Once told to stop, keep trying for drain_timeout seconds, then give up.
+        if not stop_event.is_set():
+            return False
+        if state["deadline"] is None:
+            state["deadline"] = monotonic() + drain_timeout
+        return monotonic() >= state["deadline"]
+
+    def wait(delay):
+        if stop_event.is_set():
+            sleep(min(delay, 1))
+        else:
+            stop_event.wait(delay)
+
     current_batch = []
-    logging_queue.put((logging.DEBUG, "Sender process entering main loop."))
+    _log(logging_queue, logging.DEBUG, "Sender process entering main loop.")
     while True:
         try:
             current_batch.append(event_queue.get(timeout=timeout))
         except queue.Empty:
-            logging_queue.put((logging.DEBUG, "Event queue is empty"))
+            if stop_event.is_set() and not current_batch:
+                return
         else:
             if len(current_batch) < batch_size:
                 continue
         if current_batch:
-            logging_queue.put((logging.INFO, "Sending request to delve"))
-            send_batch(session, url, current_batch, ack_queue, logging_queue)
+            _log(logging_queue, logging.INFO, "Sending request to delve")
+            outcome = send_batch(
+                session, url, current_batch, ack_queue, logging_queue,
+                sleep_fn=wait, give_up=give_up, dead_letter_file=dead_letter_file,
+            )
+            if outcome == STOPPED:
+                return
             current_batch.clear()
+        if give_up():
+            return
 
 
 if __name__ == "__main__":
     log = logging.getLogger(__name__)
     try:
         sys.exit(main())
+    except SystemExit:
+        raise
     except:
         log.exception(f"An unhandled exception has occurred")
