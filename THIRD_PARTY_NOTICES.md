@@ -72,7 +72,7 @@ listed under "Reviewed packages" with the reason.
 | typer-slim | 0.24.0 | MIT | all | https://github.com/fastapi/typer |
 | typing-inspection | 0.4.5 | MIT | all | https://github.com/pydantic/typing-inspection |
 | typing_extensions | 4.16.0 | PSF-2.0 | all | https://github.com/python/typing_extensions |
-| tzdata | 2026.6 | Apache-2.0 | windows | https://github.com/python/tzdata |
+| tzdata | 2026.6 | Apache-2.0 | all | https://github.com/python/tzdata |
 | urllib3 | 2.8.1 | MIT | all |  |
 | uuid_utils | 1.3.0 | BSD-3-Clause | all |  |
 | whitenoise | 6.12.0 | MIT | all | https://github.com/evansd/whitenoise |

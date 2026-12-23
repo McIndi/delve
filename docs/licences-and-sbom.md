@@ -22,7 +22,7 @@ Delve follows the McIndi licence policy of 2026-12-23. This page says how the re
 
 1. Change the range in `requirements.txt` if needed.
 2. In a clean venv: `pip install -r requirements.txt`, run the tests, then write the new pins:
-   `pip list --format=freeze`, drop `pip`, and keep the `; sys_platform == "win32"` marker on `colorama`, `tzdata` and `pywin32`.
+   `pip list --format=freeze`, drop `pip`, and keep the `; sys_platform == "win32"` marker on `colorama` and `pywin32` (`tzdata` is needed on Linux too, by croniter).
 3. Run the licence check. Fix or review what it reports.
 4. Rebuild the SBOM and notices (below).
 
