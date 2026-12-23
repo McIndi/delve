@@ -42,6 +42,8 @@ from rest_framework.authentication import (
 from rest_framework.exceptions import AuthenticationFailed, Throttled
 from rest_framework.throttling import AnonRateThrottle
 
+from events.throttling import BasicAttemptLimiter
+
 from mozilla_django_oidc.auth import OIDCAuthenticationBackend
 
 log = logging.getLogger(__name__)
@@ -173,55 +175,25 @@ class IngestJWTAuthentication(BaseAuthentication):
         return user
 
 
-class _AuthFailureThrottle(AnonRateThrottle):
-    """Counts failed Basic auth attempts in the same bucket as anonymous requests.
-
-    DRF checks authentication before throttles, so a request with a wrong
-    password raises before any throttle runs and is never counted. This class
-    keys on the client IP exactly like ``AnonRateThrottle`` and does not touch
-    ``request.user`` (which would start authentication again).
-    """
-
-    def _key(self, request):
-        return self.cache_format % {'scope': self.scope, 'ident': self.get_ident(request)}
-
-    def _history(self, request):
-        history = self.cache.get(self._key(request), [])
-        cutoff = self.timer() - self.duration
-        return [stamp for stamp in history if stamp > cutoff]
-
-    def is_blocked(self, request):
-        return len(self._history(request)) >= self.num_requests
-
-    def wait_time(self, request):
-        history = self._history(request)
-        if not history:
-            return None
-        return self.duration - (self.timer() - history[-1])
-
-    def record(self, request):
-        history = self._history(request)
-        history.insert(0, self.timer())
-        self.cache.set(self._key(request), history, self.duration)
-
-
 class ThrottledBasicAuthentication(BasicAuthentication):
     """Basic auth where wrong passwords count against the anon rate limit.
 
-    Once a client IP has used up its anon allowance, Basic credentials are
-    refused with 429 before they are checked, so a correct guess is not
-    accepted after the limit is hit.
+    DRF runs authentication before throttles, so this class does its own
+    counting. Each Basic attempt reserves a slot for the client IP first
+    (``BasicAttemptLimiter``). Over the limit, the request gets 429 and the
+    password is not checked, so a correct guess is not accepted either. A
+    correct password gives the slot back, so only wrong passwords stay counted.
     """
 
     def authenticate(self, request):
         header = get_authorization_header(request).split()
         if not header or header[0].lower() != b'basic':
             return super().authenticate(request)
-        throttle = _AuthFailureThrottle()
-        if throttle.is_blocked(request):
-            raise Throttled(wait=throttle.wait_time(request))
-        try:
-            return super().authenticate(request)
-        except AuthenticationFailed:
-            throttle.record(request)
-            raise
+        limiter = BasicAttemptLimiter(AnonRateThrottle().get_ident(request))
+        wait = limiter.reserve()
+        if wait:
+            raise Throttled(wait=wait)
+        result = super().authenticate(request)
+        if result is not None:
+            limiter.release()
+        return result

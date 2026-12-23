@@ -140,6 +140,9 @@ def ingress(request, index, source, sourcetype):
     event.save()
     return Response(status=201)
 
+# Counted against the ingest rate limit, not the general user limit.
+ingress.cls.ingest_throttle = True
+
 def index(request):
     if request.method == "GET":
         return render(
