@@ -71,7 +71,7 @@ class AllowList(Isolated):
         self.assertTrue(problems)
 
     def test_unknown_licence_is_not_covered(self):
-        problems = chk.check_distributions([FakeDist("odd", license_expression="bzip2-1.0.6")])
+        problems = chk.check_distributions([FakeDist("odd", license_expression="Sleepycat")])
         self.assertIn("NOT COVERED BY POLICY", problems[0])
 
     def test_no_metadata_needs_review(self):
