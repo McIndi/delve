@@ -261,4 +261,4 @@ If you find it useful, please consider [sponsoring me on GitHub](https://github.
 Delve and [SIEMatic](https://github.com/McIndi/SIEMatic) are both Django platforms with a pipeline search language, dashboards and alerts, and they do different jobs. Use Delve to work with any data: call APIs, query databases, read files, reshape the results and send them on. Delve is open source under AGPL-3.0. Use SIEMatic for security audit and detection: agents that ship Kubernetes and Keycloak events, findings with severity and MITRE mapping, and retention policies. SIEMatic is source-available under the Business Source License, with commercial licensing and support.
 
 ## License
-Delve is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0). See `LICENSE` for details.
+Delve is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0). Copyright (c) 2025-2026 McIndi Solutions, LLC. The full licence text is in the `LICENSE` file at the root of this repository.
