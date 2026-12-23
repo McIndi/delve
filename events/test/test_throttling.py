@@ -329,6 +329,14 @@ class IngestScopeTests(APITestCase):
         self.assertEqual(post().status_code, 429)
         # Each scope stopped on its own count.
         self.assertEqual(client.get(listing).status_code, 429)
+        # The real bearer-token identity is the ingest service user, and it is counted
+        # in the ingest scope only: its own 8 requests across both routes.
+        for _ in range(4):
+            self.assertEqual(self.post().status_code, 201)
+        for _ in range(4):
+            self.assertEqual(self.client.get(listing).status_code, 200)
+        self.assertEqual(self.post().status_code, 429)
+        self.assertEqual(self.client.get(listing).status_code, 429)
 
     def test_normal_api_calls_do_not_use_up_the_ingest_bucket(self):
         user = get_user_model().objects.create_user(username='normal2', password='pw')

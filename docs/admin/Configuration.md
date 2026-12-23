@@ -113,7 +113,7 @@ Event shippers send one request per event (`ingress/` stores one event per reque
 
 ### Wrong Basic auth passwords
 
-Each Basic auth attempt from an IP address reserves a slot in a counter for that address. A correct password gives the slot back, so only wrong passwords stay counted. When the counter passes the anon limit, Basic credentials from that address are refused with 429 before the password is checked, so a correct guess is not accepted either. The counter is a fixed window that starts at the first attempt.
+Each Basic auth attempt from an IP address reserves a slot in a counter for that address. A correct password gives the slot back, so only wrong passwords stay counted. When the counter passes the anon limit, Basic credentials from that address are refused with 429 before the password is checked, so a correct guess is normally not accepted either. The counter is a fixed window that starts at the first attempt. Under many parallel requests, or when the cache changes, the count is approximate and a few attempts over the limit can still be checked.
 
 This limit is approximate. It is a brake on password guessing, not a guarantee. The count can be off at the moment a window ends, after the cache expires or evicts the counter, and differently on different cache backends. The `Retry-After` value is also approximate. The standard rate limits (anon, user and ingest) are approximate for the same reasons, because Django REST framework keeps their history in the cache too. Where you need a hard limit, set one at the edge, in a reverse proxy in front of Delve.
 
