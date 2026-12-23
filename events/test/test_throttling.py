@@ -313,6 +313,23 @@ class IngestScopeTests(APITestCase):
         for _ in range(5):
             self.assertEqual(normal.get(reverse('event-list')).status_code, 200)
 
+    def test_one_user_has_separate_buckets_on_ingress_and_other_routes(self):
+        user = get_user_model().objects.create_user(username='both', password='pw')
+        client = APIClient()
+        client.force_authenticate(user)
+        listing = reverse('event-list')
+        post = lambda: client.post(self.ingress, data='{"a": 1}', content_type='application/json')
+        # Use up the user scope (5/min) on a normal route.
+        for _ in range(5):
+            self.assertEqual(client.get(listing).status_code, 200)
+        self.assertEqual(client.get(listing).status_code, 429)
+        # The same user can still ship, up to the ingest scope (8/min).
+        for _ in range(8):
+            self.assertEqual(post().status_code, 201)
+        self.assertEqual(post().status_code, 429)
+        # Each scope stopped on its own count.
+        self.assertEqual(client.get(listing).status_code, 429)
+
     def test_normal_api_calls_do_not_use_up_the_ingest_bucket(self):
         user = get_user_model().objects.create_user(username='normal2', password='pw')
         normal = APIClient()

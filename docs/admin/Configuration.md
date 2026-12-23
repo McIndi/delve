@@ -109,11 +109,13 @@ When a client goes over a limit, the API answers `429 Too Many Requests` with a 
 
 60/min for anonymous clients is one request a second, far above what a person or script needs to log in. 600/min per user is ten a second, which the web UI does not reach.
 
-Event shippers send one request per event (`ingress/` stores one event per request), so they need a much higher limit. Requests to `ingress/`, and every request made by the ingest service user (`DELVE_INGEST_USERNAME`), use the ingest limit and do not count against the user limit. Other API calls do not count against the ingest limit. 6000/min is 100 events a second per user, ten times the user limit. Sites ingest through one service user, so that limit is shared by all shippers using it. Raise it if your fleet sends more. Bulk creation through `/api/events/` by a normal user counts against that user's limit.
+Event shippers send one request per event (`ingress/` stores one event per request), so they need a much higher limit. Requests to `ingress/`, and every request made by the ingest service user (`DELVE_INGEST_USERNAME`), use the ingest limit and do not count against the user limit. Other API calls do not count against the ingest limit. 6000/min is 100 events a second per user, ten times the user limit. Sites ingest through one service user, so that limit is shared by all shippers using it. Raise it if your fleet sends more. Use a dedicated local account for `DELVE_INGEST_USERNAME`, with no staff or superuser rights and no other permissions. Delve creates it as a plain active user. Do not point the setting at a personal or administrator account, because every request made by that user is then counted in the ingest scope. Bulk creation through `/api/events/` by a normal user counts against that user's limit.
 
 ### Wrong Basic auth passwords
 
-Each Basic auth attempt from an IP address reserves a slot in a counter for that address. A correct password gives the slot back, so only wrong passwords stay counted. When the counter passes the anon limit, Basic credentials from that address are refused with 429 before the password is checked, so a correct guess is not accepted either. The counter is a fixed window that starts at the first attempt. The check and the count are one atomic cache operation, so parallel requests cannot all pass.
+Each Basic auth attempt from an IP address reserves a slot in a counter for that address. A correct password gives the slot back, so only wrong passwords stay counted. When the counter passes the anon limit, Basic credentials from that address are refused with 429 before the password is checked, so a correct guess is not accepted either. The counter is a fixed window that starts at the first attempt.
+
+This limit is approximate. It is a brake on password guessing, not a guarantee. The count can be off at the moment a window ends, after the cache expires or evicts the counter, and differently on different cache backends. The `Retry-After` value is also approximate. The standard rate limits (anon, user and ingest) are approximate for the same reasons, because Django REST framework keeps their history in the cache too. Where you need a hard limit, set one at the edge, in a reverse proxy in front of Delve.
 
 Two limits to know:
 
@@ -134,7 +136,7 @@ If a client can reach Delve directly, or the proxy does not add the entry, the c
 
 ### Cache and several processes
 
-Counters are kept in the Django cache. Delve does not set `CACHES`, so it uses Django's default local-memory cache. That cache is per process and is cleared on restart. `manage.py serve` (also the Docker command) runs one process with threads, so the limits are exact there. With several web processes, each counts on its own, so the effective limit is the setting times the number of processes, and a restart resets the counters. With several workers, configure a shared cache (Redis, Memcached or the database cache backend) in `CACHES`. Use a backend where `add` and `incr` are atomic, which is true for those three.
+Counters are kept in the Django cache. Delve does not set `CACHES`, so it uses Django's default local-memory cache. That cache is per process and is cleared on restart. `manage.py serve` (also the Docker command) runs one process with threads, so the counts are consistent there, though still approximate (see above). With several web processes, each counts on its own, so the effective limit is the setting times the number of processes, and a restart resets the counters. With several workers, configure a shared cache (Redis, Memcached or the database cache backend) in `CACHES`. A shared cache gives one count for all processes. It does not make the limits exact.
 
 ## The request search command
 
