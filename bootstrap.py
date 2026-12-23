@@ -99,13 +99,27 @@ def verify_sha256(path: pathlib.Path, expected: str) -> None:
         sys.exit(1)
 
 
+def runtime_python_exe(python_dir: pathlib.Path) -> pathlib.Path:
+    """Path of the interpreter inside an extracted runtime (python.exe on Windows, bin/python3 elsewhere)."""
+    return python_dir / ("python.exe" if os.name == "nt" else "bin/python3")
+
+
+def require_runtime_tree(python_dir: pathlib.Path) -> None:
+    """Exit the build when the runtime tree is missing or has no interpreter."""
+    if not python_dir.is_dir() or not runtime_python_exe(python_dir).is_file():
+        logging.error(f"No Python runtime at {python_dir} (interpreter {runtime_python_exe(python_dir).name} not found)")
+        sys.exit(1)
+
+
 def strip_dbm(python_dir: pathlib.Path) -> list:
     """Remove the _dbm extension module from a Linux runtime and return what was removed.
 
     python-build-standalone links Berkeley DB (Sleepycat licence, clause 3) into _dbm.
     A closed build must not ship it. Delve imports neither dbm nor shelve. Windows
     runtimes have no _dbm. libdb is linked statically, so there is no separate file.
+    Fails the build when the runtime tree is missing, so a wrong path cannot pass as "stripped".
     """
+    require_runtime_tree(python_dir)
     removed = []
     for path in sorted(python_dir.glob("lib/python3*/lib-dynload/_dbm*")):
         path.unlink()
@@ -113,8 +127,14 @@ def strip_dbm(python_dir: pathlib.Path) -> list:
     return removed
 
 
+def runtime_has_dbm(python_dir: pathlib.Path) -> bool:
+    """True when an _dbm extension module is in the runtime tree (it is not stripped)."""
+    return any(python_dir.rglob("_dbm*"))
+
+
 def verify_dbm_gone(python_dir: pathlib.Path) -> None:
     """Exit the build if any _dbm extension module is still in the runtime."""
+    require_runtime_tree(python_dir)
     left = list(python_dir.rglob("_dbm*"))
     if left:
         logging.error(f"_dbm is still in the runtime: {[str(p) for p in left]}")
@@ -197,15 +217,17 @@ def extract_python(args):
     logging.debug(f"Assemble directory: {assemble_dir}")
     assemble_dir.mkdir(parents=True, exist_ok=True)
     logging.debug(f"Ensuring assemble directory exists: {assemble_dir}")
-    # Find the downloaded tar.gz
-    tarballs = list(downloads_dir.glob("cpython*install_only_stripped*tar.gz"))
-    if not tarballs:
-        logging.error(f"No Python tarball found in {downloads_dir}")
+    # Only the pinned archive is accepted, whatever put it here. Name and SHA-256 are
+    # checked again now, so a file that was already in the folder cannot slip through.
+    pin = load_runtime_pin(plat)
+    tarball = downloads_dir / pin["name"]
+    if not tarball.is_file():
+        logging.error(f"Pinned Python archive {pin['name']} not found in {downloads_dir}")
         sys.exit(1)
-    tarball = tarballs[0]
     if args.dry_run:
-        logging.info(f"Dry run: Would extract {tarball} to {assemble_dir}")
+        logging.info(f"Dry run: Would verify SHA-256 and extract {tarball} to {assemble_dir}")
         return
+    verify_sha256(tarball, pin["sha256"])
     shutil.unpack_archive(str(tarball), str(assemble_dir))
     logging.info(f"Extracted {tarball} to {assemble_dir}")
 
@@ -285,49 +307,84 @@ def collectstatic(args):
         sys.exit(result.returncode)
 
 
+# What a release archive may contain from the source tree. Everything else in the
+# tree (.env, .sbom-tools, .venv, local data, editor files, new top-level files) is
+# left out. To ship something new, add it here.
+STAGE_DIRS = (
+    "delve", "docs", "docs_overrides", "events", "frontend", "release-notes", "sbom",
+    "static", "staticfiles", "templates", "tools", "users", "utilities",
+)
+STAGE_FILES = (
+    "LICENSE", "MILESTONES.md", "PROJECT_STATUS.md", "README.md", "THIRD_PARTY_NOTICES.md",
+    "bootstrap.py", "docker-compose.yaml", "Dockerfile", "manage.py", "mkdocs.yml",
+    "package.json", "pyproject.toml", "python-runtime.lock.json", "requirements.txt",
+    "requirements.lock.txt", "requirements-docs.txt", "service.py", "test-bootstrap.py",
+    "webpack.config.js", ".env.example",
+)
+STAGE_EMPTY_DIRS = ("log", "uploads")  # runtime folders, created empty: local contents never ship
+# Skipped inside the allowed folders as well.
+STAGE_IGNORE = ("node_modules", "__pycache__", "*.log", "*.pyc", ".env", ".env.*", ".sbom-tools*", ".venv*", ".git")
+STAGE_KEEP = {".env.example"}
+# A finished tree must not hold any of these, in any folder.
+FORBIDDEN_IN_ARCHIVE = (".env", ".env.*", ".sbom-tools*", ".venv*", ".git")
+
+
+def _stage_ignore(directory, names):
+    import fnmatch
+    skip = set()
+    for name in names:
+        if name in STAGE_KEEP:
+            continue
+        if any(fnmatch.fnmatch(name, pat) for pat in STAGE_IGNORE):
+            skip.add(name)
+    return skip
+
+
+def assert_clean_tree(root: pathlib.Path) -> None:
+    """Exit the build when a secret or build environment is anywhere under the archive root."""
+    import fnmatch
+    bad = []
+    for path in root.rglob("*"):
+        if path.name in STAGE_KEEP:
+            continue
+        if any(fnmatch.fnmatch(path.name, pat) for pat in FORBIDDEN_IN_ARCHIVE):
+            bad.append(str(path.relative_to(root)))
+    # Python packages ship their own dotfiles (for example .gitignore files): those are not ours.
+    bad = [b for b in bad if not b.replace("\\", "/").startswith("python/")]
+    if bad:
+        logging.error(f"Forbidden files in the archive tree {root}: {bad[:10]}")
+        sys.exit(1)
+
+
 def stage_for_package(args):
-    """Copy code/assets from repo root to assemble dir, excluding build artifacts and sensitive files. Optionally rename settings.py and urls.py."""
+    """Copy an explicit allow-list of paths from the repo root to the assemble dir. Optionally rename settings.py and urls.py."""
     src_root = args.src_root.resolve()
     dest_root = args.dest_root.resolve()
-    exclude_dirs = {"dist", "build", ".venv", ".git", ".github", "__pycache__", "node_modules"}
-    exclude_files = {"package-lock.json", ".gitignore"}
-    exclude_patterns = ["*.log"]
-
-    def should_exclude(path: pathlib.Path):
-        # Exclude directories
-        parts = set(path.parts)
-        if parts & exclude_dirs:
-            return True
-        # Exclude files by name
-        if path.name in exclude_files:
-            return True
-        # Exclude log files in log/
-        if path.parent.name == "log" and path.suffix == ".log":
-            return True
-        # Exclude by pattern
-        for pat in exclude_patterns:
-            if path.match(pat):
-                return True
-        return False
-
-    for item in src_root.iterdir():
-        logging.debug(f"Considering copying {item}")
-        if should_exclude(item):
-            logging.info(f"Excluding {item}")
-            continue
-        dest = dest_root / item.name
+    dest_root.mkdir(parents=True, exist_ok=True)
+    for item in sorted(src_root.iterdir()):
+        if item.name not in STAGE_DIRS + STAGE_FILES + STAGE_EMPTY_DIRS:
+            logging.info(f"Not staged (not on the allow-list): {item.name}")
+    for name in STAGE_DIRS:
+        item = src_root / name
+        if item.is_dir():
+            if args.dry_run:
+                logging.info(f"Dry run: Would copy directory {item} to {dest_root / name}")
+            else:
+                logging.info(f"Copying directory {item} to {dest_root / name}")
+                shutil.copytree(item, dest_root / name, dirs_exist_ok=True, ignore=_stage_ignore)
+    for name in STAGE_FILES:
+        item = src_root / name
+        if item.is_file():
+            if args.dry_run:
+                logging.info(f"Dry run: Would copy file {item} to {dest_root / name}")
+            else:
+                logging.info(f"Copying file {item} to {dest_root / name}")
+                shutil.copy2(item, dest_root / name)
+    for name in STAGE_EMPTY_DIRS:
         if args.dry_run:
-            if item.is_dir():
-                logging.info(f"Dry run: Would copy directory {item} to {dest}")
-            elif item.is_file():
-                logging.info(f"Dry run: Would copy file {item} to {dest}")
+            logging.info(f"Dry run: Would create empty directory {dest_root / name}")
         else:
-            if item.is_dir():
-                logging.info(f"Copying directory {item} to {dest}")
-                shutil.copytree(item, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*exclude_dirs, *exclude_files, *exclude_patterns))
-            elif item.is_file():
-                logging.info(f"Copying file {item} to {dest}")
-                shutil.copy2(item, dest)
+            (dest_root / name).mkdir(exist_ok=True)
 
     # Optionally rename settings.py and urls.py
     if args.rename_settings:
@@ -367,6 +424,7 @@ def package(args):
     if args.dry_run:
         logging.info(f"Dry run: Would create zip {zip_name} from {assemble_dir}, excluding {exclude_patterns}")
         return
+    assert_clean_tree(assemble_dir)
     shutil.make_archive(
         str(zip_name).replace('.zip',''),
         'zip',
@@ -385,6 +443,10 @@ def package(args):
             raise ValueError(f"Unexpected file type for python directory: {python_dir}")
         logging.info(f"Deleted python directory: {python_dir}")
 
+    if use_update_sbom(assemble_dir, dist_dir):
+        logging.info("Update archive: sbom/ and THIRD_PARTY_NOTICES.md now list only what it contains")
+    assert_clean_tree(assemble_dir)
+
     # Create second package filename (without python version)
     zip_name_no_python = args.output or (dist_dir / f"DELVE_v{DELVE_VERSION}_{plat}_update.zip")
     shutil.make_archive(
@@ -398,35 +460,69 @@ def package(args):
 
 
 def build_sbom(args):
-    """Check licences, then build the SBOM from the assembled Python.
+    """Check licences, then build the SBOMs and notices from what the archives really contain.
 
-    The SBOM goes to dist/sbom/ (attached to the release) and to sbom/ inside
-    the assemble dir, so every zip carries it next to LICENSE and
-    THIRD_PARTY_NOTICES.md.
+    Two SBOMs go to dist/sbom/: the full one (runtime and everything) and the update one
+    (no python/ folder, so no runtime and no Python packages). The full SBOM and its notices go into
+    the assemble dir, next to LICENSE. package() swaps in the update pair for the update zip.
+    The Berkeley DB entry is dropped exactly when no _dbm module is left in the runtime.
     """
     plat, _ = get_platform()
     assemble_dir = args.assemble_dir.resolve()
-    python_exe = assemble_dir / "python" / ("python.exe" if plat == "windows" else "bin/python3")
-    sbom_name = f"delve-{DELVE_VERSION}-{plat}.cdx.json"
-    out = args.dist_dir.resolve() / "sbom" / sbom_name
+    python_dir = assemble_dir / "python"
+    python_exe = runtime_python_exe(python_dir)
+    sbom_dir = args.dist_dir.resolve() / "sbom"
+    full = sbom_dir / f"delve-{DELVE_VERSION}-{plat}.cdx.json"
+    update = sbom_dir / f"delve-{DELVE_VERSION}-{plat}-update.cdx.json"
+    notices_full = sbom_dir / "_notices-full.md"
+    notices_update = sbom_dir / "_notices-update.md"
+    sbom_py = [sys.executable, str(__here__ / "tools" / "sbom.py")]
     check = [str(python_exe), str(__here__ / "tools" / "check_licenses.py"), "--root", str(__here__)]
-    build = [
-        sys.executable, str(__here__ / "tools" / "sbom.py"), "build",
-        "--python", str(python_exe), "--cyclonedx-py", str(args.cyclonedx_py), "--out", str(out),
-    ]
+    common = ["--platform", plat]
     if args.dry_run:
         logging.info(f"Dry run: Would run: {' '.join(check)}")
-        logging.info(f"Dry run: Would run: {' '.join(build)}")
+        logging.info(f"Dry run: Would build {full.name} and {update.name} and their notices")
         return
-    for cmd in (check, build):
+    require_runtime_tree(python_dir)
+    without = [] if runtime_has_dbm(python_dir) else ["--without", "berkeley-db"]
+    commands = [
+        check,
+        sbom_py + ["build", "--python", str(python_exe), "--cyclonedx-py", str(args.cyclonedx_py), "--out", str(full)] + common + without,
+        sbom_py + ["build", "--no-runtime", "--out", str(update)] + common + without,
+        sbom_py + ["notices", "--sbom", str(full), "--write", "--out", str(notices_full)],
+        sbom_py + ["notices", "--sbom", str(update), "--write", "--out", str(notices_update)],
+    ]
+    for cmd in commands:
         result = subprocess.run(cmd)
         if result.returncode != 0:
             logging.error(f"SBOM step failed with exit code {result.returncode}: {' '.join(cmd)}")
             sys.exit(result.returncode)
     dest = assemble_dir / "sbom"
     dest.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(out, dest / sbom_name)
-    logging.info(f"SBOM written to {out} and {dest / sbom_name}")
+    shutil.copy2(full, dest / full.name)
+    shutil.copy2(notices_full, assemble_dir / "THIRD_PARTY_NOTICES.md")
+    logging.info(f"SBOM written to {full} and {dest / full.name}; update SBOM {update.name}")
+
+
+def use_update_sbom(assemble_dir: pathlib.Path, dist_dir: pathlib.Path) -> bool:
+    """After python/ is removed: make sbom/ and THIRD_PARTY_NOTICES.md describe the update archive only.
+
+    Does nothing (returns False) when build_sbom did not run. The vendored.cdx.json
+    input is dropped too: it lists the runtime, which this archive does not have.
+    """
+    sbom_dir = dist_dir / "sbom"
+    updates = sorted(sbom_dir.glob("delve-*-update.cdx.json"))
+    notices = sbom_dir / "_notices-update.md"
+    if not updates or not notices.is_file():
+        return False
+    dest = assemble_dir / "sbom"
+    dest.mkdir(parents=True, exist_ok=True)
+    for old in dest.glob("delve-*.cdx.json"):
+        old.unlink()
+    (dest / "vendored.cdx.json").unlink(missing_ok=True)
+    shutil.copy2(updates[0], dest / updates[0].name)
+    shutil.copy2(notices, assemble_dir / "THIRD_PARTY_NOTICES.md")
+    return True
 
 
 # --- Run All Steps ---

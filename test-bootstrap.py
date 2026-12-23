@@ -19,6 +19,9 @@ def run_bootstrap(args, cwd=None, env=None):
     return result
 
 
+PINNED_NAME = bootstrap.load_runtime_pin(bootstrap.get_platform()[0])["name"]
+
+
 class TestBootstrap(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
@@ -83,6 +86,7 @@ class TestBootstrap(unittest.TestCase):
         self.assertTrue(good.exists())
 
     def test_strip_dbm_removes_the_module_and_verifies(self):
+        self.make_runtime(self.tmp_path / "python")
         dyn = self.tmp_path / "python" / "lib" / "python3.14" / "lib-dynload"
         dyn.mkdir(parents=True)
         (dyn / "_dbm.cpython-314-x86_64-linux-gnu.so").write_bytes(b"x")
@@ -93,6 +97,128 @@ class TestBootstrap(unittest.TestCase):
         self.assertEqual([p.name for p in removed], ["_dbm.cpython-314-x86_64-linux-gnu.so"])
         bootstrap.verify_dbm_gone(self.tmp_path / "python")
         self.assertTrue((dyn / "_sqlite3.cpython-314-x86_64-linux-gnu.so").exists())
+
+    def make_runtime(self, python_dir):
+        exe = bootstrap.runtime_python_exe(python_dir)
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b"x")
+
+    def test_strip_dbm_fails_when_the_runtime_tree_is_missing(self):
+        for func in (bootstrap.strip_dbm, bootstrap.verify_dbm_gone):
+            with self.assertRaises(SystemExit):
+                func(self.tmp_path / "no-such-python")
+        empty = self.tmp_path / "empty-python"
+        empty.mkdir()
+        with self.assertRaises(SystemExit):
+            bootstrap.strip_dbm(empty)
+
+    def test_runtime_has_dbm_follows_the_strip(self):
+        python_dir = self.tmp_path / "python"
+        self.make_runtime(python_dir)
+        dyn = python_dir / "lib" / "python3.14" / "lib-dynload"
+        dyn.mkdir(parents=True)
+        (dyn / "_dbm.cpython-314-x86_64-linux-gnu.so").write_bytes(b"x")
+        self.assertTrue(bootstrap.runtime_has_dbm(python_dir))
+        bootstrap.strip_dbm(python_dir)
+        self.assertFalse(bootstrap.runtime_has_dbm(python_dir))
+
+    def extract_args(self, downloads, assemble):
+        import argparse
+        return argparse.Namespace(downloads_dir=downloads, assemble_dir=assemble, dry_run=False)
+
+    def test_extract_refuses_a_tampered_pre_existing_archive(self):
+        downloads = self.tmp_path / "build" / "downloads"
+        assemble = self.tmp_path / "build" / "assemble2"
+        planted = downloads / PINNED_NAME
+        planted.write_bytes(b"not the pinned archive")
+        with self.assertRaises(SystemExit):
+            bootstrap.extract_python(self.extract_args(downloads, assemble))
+        self.assertFalse(planted.exists(), "the bad archive must be deleted")
+        self.assertFalse((assemble / "python").exists(), "nothing may be extracted")
+
+    def test_extract_ignores_an_archive_with_another_name(self):
+        import io, tarfile
+        downloads = self.tmp_path / "build" / "downloads"
+        assemble = self.tmp_path / "build" / "assemble3"
+        other = downloads / "cpython-evil-install_only_stripped.tar.gz"
+        with tarfile.open(other, "w:gz") as tar:
+            info = tarfile.TarInfo("python/evil.txt")
+            info.size = 1
+            tar.addfile(info, io.BytesIO(b"x"))
+        with self.assertRaises(SystemExit):
+            bootstrap.extract_python(self.extract_args(downloads, assemble))
+        self.assertFalse((assemble / "python").exists())
+
+    def stage(self, src, dest):
+        import argparse
+        bootstrap.stage_for_package(argparse.Namespace(src_root=src, dest_root=dest, dry_run=False, rename_settings=False))
+
+    def make_source_tree(self):
+        src = self.tmp_path / "src"
+        (src / "delve").mkdir(parents=True)
+        (src / "delve" / "app.py").write_text("x")
+        (src / "delve" / ".env").write_text("SECRET=1")
+        (src / "LICENSE").write_text("l")
+        (src / ".env").write_text("SECRET=1")
+        (src / ".env.local").write_text("SECRET=1")
+        (src / ".env.example").write_text("EXAMPLE=1")
+        (src / ".sbom-tools" / "Scripts").mkdir(parents=True)
+        (src / ".sbom-tools" / "Scripts" / "cyclonedx-py.exe").write_bytes(b"x")
+        (src / ".sbom-tools-local").mkdir()
+        (src / ".venv").mkdir()
+        (src / ".venv" / "pyvenv.cfg").write_text("x")
+        (src / "notes-private.txt").write_text("not on the allow-list")
+        (src / "db.sqlite3").write_bytes(b"x")
+        return src
+
+    def test_stray_env_and_sbom_tools_never_reach_the_staged_tree_or_an_archive(self):
+        import zipfile
+        src = self.make_source_tree()
+        dest = self.tmp_path / "staged"
+        self.stage(src, dest)
+        self.assertTrue((dest / "delve" / "app.py").is_file())
+        self.assertTrue((dest / "LICENSE").is_file())
+        self.assertTrue((dest / ".env.example").is_file())
+        for gone in (".env", ".env.local", ".sbom-tools", ".sbom-tools-local", ".venv", "notes-private.txt", "db.sqlite3"):
+            self.assertFalse((dest / gone).exists(), gone)
+        self.assertFalse((dest / "delve" / ".env").exists())
+        bootstrap.assert_clean_tree(dest)
+        archive = pathlib.Path(self.tmpdir.name) / "out"
+        import shutil
+        shutil.make_archive(str(archive), "zip", root_dir=dest, base_dir=".")
+        names = zipfile.ZipFile(str(archive) + ".zip").namelist()
+        self.assertFalse([n for n in names if ".env" in n.replace(".env.example", "") or ".sbom-tools" in n or ".venv" in n], names)
+
+    def test_assert_clean_tree_refuses_a_planted_secret_or_tool_env(self):
+        for planted in (".env", ".sbom-tools", ".venv-lic"):
+            root = self.tmp_path / ("tree" + planted)
+            (root / "delve").mkdir(parents=True)
+            (root / "delve" / planted).mkdir() if planted != ".env" else (root / "delve" / planted).write_text("S=1")
+            with self.assertRaises(SystemExit):
+                bootstrap.assert_clean_tree(root)
+
+    def test_assert_clean_tree_ignores_dotfiles_inside_python(self):
+        root = self.tmp_path / "treepy"
+        (root / "python" / "lib").mkdir(parents=True)
+        (root / "python" / "lib" / ".gitignore").write_text("x")
+        bootstrap.assert_clean_tree(root)
+
+    def test_use_update_sbom_swaps_in_the_update_pair(self):
+        dist = self.tmp_path / "dist2"
+        (dist / "sbom").mkdir(parents=True)
+        (dist / "sbom" / "delve-1.0.0-linux-update.cdx.json").write_text("update")
+        (dist / "sbom" / "_notices-update.md").write_text("update notices")
+        assemble = self.tmp_path / "asm"
+        (assemble / "sbom").mkdir(parents=True)
+        (assemble / "sbom" / "delve-1.0.0-linux.cdx.json").write_text("full")
+        (assemble / "sbom" / "vendored.cdx.json").write_text("runtime entries")
+        (assemble / "THIRD_PARTY_NOTICES.md").write_text("full notices")
+        self.assertTrue(bootstrap.use_update_sbom(assemble, dist))
+        self.assertEqual(sorted(p.name for p in (assemble / "sbom").iterdir()), ["delve-1.0.0-linux-update.cdx.json"])
+        self.assertEqual((assemble / "THIRD_PARTY_NOTICES.md").read_text(), "update notices")
+
+    def test_use_update_sbom_does_nothing_without_a_built_sbom(self):
+        self.assertFalse(bootstrap.use_update_sbom(self.tmp_path / "asm", self.tmp_path / "no-dist"))
 
     def test_delve_does_not_import_dbm_or_shelve(self):
         import re
@@ -109,7 +235,7 @@ class TestBootstrap(unittest.TestCase):
         downloads_dir = self.tmp_path / "build" / "downloads"
         assemble_dir = self.tmp_path / "build" / "assemble"
         # Always create a fake tarball so extract_python finds it, even in dry run
-        tarball = downloads_dir / "cpython-test-install_only_stripped.tar.gz"
+        tarball = downloads_dir / PINNED_NAME
         tarball.write_text("")
         result = run_bootstrap([
             "--dry-run", "extract_python",
@@ -117,7 +243,7 @@ class TestBootstrap(unittest.TestCase):
             "--assemble-dir", str(assemble_dir),
         ])
         self.assertEqual(result.returncode, 0)
-        self.assertTrue("Would extract" in result.stdout or result.stderr)
+        self.assertIn("Would verify SHA-256 and extract", result.stdout + result.stderr)
 
 
     def test_run_pip_install_dry_run(self):
@@ -201,7 +327,7 @@ class TestBootstrap(unittest.TestCase):
         # This will run all steps in dry-run mode, using the correct structure
         downloads_dir = self.tmp_path / "build" / "downloads"
         downloads_dir.mkdir(parents=True, exist_ok=True)
-        tarball = downloads_dir / "cpython-test-install_only_stripped.tar.gz"
+        tarball = downloads_dir / PINNED_NAME
         tarball.write_text("")
         tmp = self.tmp_path
         result = run_bootstrap([

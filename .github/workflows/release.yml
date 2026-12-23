@@ -8,6 +8,14 @@ on:
   push:
     branches:
       - main
+  # A pull request runs the build and the release dry run: the same validation as a real
+  # release, with no release created.
+  pull_request:
+
+# Nothing is implicit. Every job reads the repository only, except the job named below
+# that creates the release.
+permissions:
+  contents: read
 
 jobs:
   build-test-windows:
@@ -22,7 +30,7 @@ jobs:
           python-version: '3.14.6'
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install pip==26.3.1
           pip install -r requirements.lock.txt
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -74,7 +82,7 @@ jobs:
           python-version: '3.14.6'
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install pip==26.3.1
           pip install -r requirements.lock.txt
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -137,44 +145,83 @@ jobs:
             dist/DELVE_*.zip
             dist/sbom/*.cdx.json
 
-  release:
-    name: Create Release and Upload All Artifacts
+  release-check:
+    name: Validate the release inputs (dry run, no release)
     needs: [build-test-linux, build-test-windows]
-    if: needs.build-test-linux.outputs.version_changed == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Set up GitHub CLI
-        run: sudo apt-get install -y gh
       - name: Download all build artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
-      - name: Check if release exists
-        id: check_release
-        run: |
-          if gh release view "v${{ needs.build-test-linux.outputs.version }}" > /dev/null 2>&1; then
-            echo "exists=true" >> $GITHUB_OUTPUT
-          else
-            echo "exists=false" >> $GITHUB_OUTPUT
-          fi
+      - name: Validate the version and every asset
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build-test-linux.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Exact match with delve/__init__.py, and a plain MAJOR.MINOR.PATCH.
+          FILE_VERSION=$(grep -Po '(?<=__version__ = ")([^"]+)' delve/__init__.py)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [ "$VERSION" = "$FILE_VERSION" ]
+          python3 tools/release_assets.py --dist dist --notices THIRD_PARTY_NOTICES.md --version "$VERSION" | tee release-assets.txt
+          echo "Would upload:"; cat release-assets.txt
+
+  release:
+    name: Create Release and Upload All Artifacts
+    needs: [build-test-linux, build-test-windows, release-check]
+    if: github.event_name == 'push' && needs.build-test-linux.outputs.version_changed == 'true'
+    runs-on: ubuntu-latest
+    # The only job that writes. It creates the release and uploads the assets.
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Download all build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
       # CLOSED BUILD ONLY. Disabled: this repo publishes only the free AGPL release.
       # For a closed release, replace `false` with the closed-build condition. The step then fails
       # the release while THIRD_PARTY_NOTICES.md has an OPEN line (see docs/licences-and-sbom.md).
       - name: Block a closed build while THIRD_PARTY_NOTICES.md has OPEN lines
         if: ${{ false }}
         run: python3 tools/check_notices_open.py
+      # Validate first. Nothing below creates a release unless this step passes.
+      - name: Validate the version and every asset
+        id: assets
+        shell: bash
+        env:
+          VERSION: ${{ needs.build-test-linux.outputs.version }}
+        run: |
+          set -euo pipefail
+          FILE_VERSION=$(grep -Po '(?<=__version__ = ")([^"]+)' delve/__init__.py)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [ "$VERSION" = "$FILE_VERSION" ]
+          python3 tools/release_assets.py --dist dist --notices THIRD_PARTY_NOTICES.md --version "$VERSION" | tee release-assets.txt
+      - name: Check if release exists
+        id: check_release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "v${{ needs.build-test-linux.outputs.version }}" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Create Release
         if: steps.check_release.outputs.exists == 'false'
         run: |
           gh release create "v${{ needs.build-test-linux.outputs.version }}" --title "Delve ${{ needs.build-test-linux.outputs.version }}" --notes ""
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: List release assets (fails if any named file is missing)
-        run: python3 tools/release_assets.py --dist dist --notices THIRD_PARTY_NOTICES.md --version "${{ needs.build-test-linux.outputs.version }}" | tee release-assets.txt
       - name: Upload Release Assets
         # --clobber: a re-run of this job after a partial upload must replace the files already attached.
         run: |
@@ -185,8 +232,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 # Notes:
-# - The release and asset upload steps only run if the version number changed.
-# - tools/release_assets.py names every uploaded file and fails when one is missing.
+# - The release job runs only on a push to main when the version has no release yet.
+# - On a pull request, release-check runs the same validation and creates nothing.
+# - tools/release_assets.py names every uploaded file and fails when one is missing or wrong.
 # - Both Windows and Linux jobs will upload their artifacts to the same release.
 # - Make sure the dist/ directory contains the correct artifacts before these steps.
 # - The GITHUB_TOKEN secret is provided by GitHub Actions for authentication.

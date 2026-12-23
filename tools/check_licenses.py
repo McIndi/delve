@@ -211,8 +211,13 @@ OPEN_NOTES: list[tuple[str, str]] = [
 # Each such wheel needs a section in THIRD_PARTY_NOTICES.md, which is rendered
 # from this table: (library, licence, note). No REVIEWED_PACKAGES entry is
 # needed unless a bundled licence is itself outside the allow list.
-# Keys are lower-case names. Audited against the 2.9.13 / 51.0.1 wheels
-# for Windows and Linux (x86_64).
+# Keys are lower-case names. What was read, exactly: the psycopg2-binary 2.9.13 wheel for
+# Windows x86_64 (installed, CPython 3.14) and for Linux x86_64 (manylinux2014 download,
+# CPython 3.14); the cryptography 51.0.1 wheel for Windows (installed) and its sboms/sbom.json
+# (the Linux wheel carries the same file). Not covered: macOS, arm64, musl, other Python
+# versions and other wheel builds, which can bundle other libraries. The labels (Linux)
+# and (Linux and Windows) below say which of those two wheels the library was seen in.
+# The comparison of bundled libraries per platform is a separate follow-up.
 NATIVE_BUNDLERS: dict[str, list[tuple[str, str, str]]] = {
     "cryptography": [
         (

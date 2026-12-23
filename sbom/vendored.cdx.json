@@ -12,6 +12,14 @@
       {
         "name": "delve:note",
         "value": "Hand-written entries for vendored files and the python-build-standalone runtime in the release zips. Checked by tools/check_licenses.py."
+      },
+      {
+        "name": "delve:platform-note",
+        "value": "delve:platform is any, linux or windows: which platform archive lists the component. Runtime libraries marked linux or windows are ones the python-build-standalone link list shows for that platform only (system libraries such as X11 or the Microsoft C runtime). Everything else is marked any, which can list a component for a platform that does not link it."
+      },
+      {
+        "name": "delve:part-note",
+        "value": "delve:part is runtime (inside the python/ folder, absent from the update archive) or app."
       }
     ]
   },
@@ -47,6 +55,14 @@
         {
           "name": "delve:note",
           "value": "Some themes @import web fonts from fonts.googleapis.com at runtime (Lato, Roboto, Neucha, Cabin Sketch, Source Sans Pro). Those fonts are not shipped in Delve. Their licences (OFL-1.1 or Apache-2.0) apply to Google's copies."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "app"
         }
       ]
     },
@@ -84,6 +100,14 @@
         {
           "name": "delve:note",
           "value": "MPL-2.0 covers the PBS repo files. We ship none of them and change none."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -122,6 +146,14 @@
         {
           "name": "delve:shipped-in",
           "value": "release zips (python/)"
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -182,6 +214,14 @@
         {
           "name": "delve:note",
           "value": "Installed by the standalone build. The pinned lock does not list it. cyclonedx-py reports pip itself."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -223,6 +263,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -264,6 +312,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -305,6 +361,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -346,6 +410,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -387,6 +459,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -428,6 +508,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -473,6 +561,14 @@
         {
           "name": "delve:dual-licence-choice",
           "value": "BSD-3-Clause"
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -514,6 +610,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -555,6 +659,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -596,6 +708,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "windows"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -629,6 +749,14 @@
         {
           "name": "delve:note",
           "value": "Unmodified. Part of the zip, never shipped alone."
+        },
+        {
+          "name": "delve:platform",
+          "value": "windows"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -670,6 +798,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -711,6 +847,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -752,6 +896,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -793,6 +945,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "any"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -834,6 +994,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -875,6 +1043,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -916,6 +1092,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -957,6 +1141,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -998,6 +1190,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -1039,6 +1239,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -1080,6 +1288,14 @@
         {
           "name": "delve:note",
           "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     },
@@ -1125,6 +1341,14 @@
         {
           "name": "delve:risk",
           "value": "Clause 3 of the Sleepycat-style licence"
+        },
+        {
+          "name": "delve:platform",
+          "value": "linux"
+        },
+        {
+          "name": "delve:part",
+          "value": "runtime"
         }
       ]
     }
