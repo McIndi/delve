@@ -55,6 +55,27 @@ const objectPop = function( object, propertyName ){
   return temp;
 }
 
+// Escape a value for use inside HTML. DataTables inserts column titles and
+// render() output as HTML, so anything that came from a user goes through here.
+function escapeHtml(value) {
+  return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+}
+
+// Column renderer: escape first, then turn newlines into <br />.
+function textWithBreaks(suffix) {
+  return function (data, type) {
+      if (type !== "display") {
+          return data;
+      }
+      return escapeHtml(data ?? "").replace(/\n/g, "<br />") + (suffix || "");
+  };
+}
+
 function isJsonString(str) {
   try {
       JSON.parse(str);
@@ -186,6 +207,7 @@ var application = {
               {
                   title: "filename",
                   data: "title",
+                  render: DataTable.render.text(),
                   // width: "12.5%",
               },
               {
@@ -259,7 +281,6 @@ var application = {
     //   console.log(response_json)
       response_json.results = response_json.results.map(
           function( item ){
-              item.text = item.text.replace("\n", "<br />")
               // item.name = $( "<a href='"  "'>" )
               item.load_button = "<a class='btn btn-primary load-query'>Load</a>"
               item.delete_button = "<a class='btn btn-danger delete-query' href='/api/queries/" + item.id + "/'>Delete</a>"
@@ -280,16 +301,19 @@ var application = {
               {
                   title: "name",
                   data: "name",
+                  render: DataTable.render.text(),
                   // width: "25%",
               },
               {
                   title: "text",
                   data: "text",
+                  render: textWithBreaks(),
                   // width: "50%",
               },
               {
                   title: "id",
                   data: "id",
+                  render: DataTable.render.text(),
                   // width: "25%",
               },
               {
@@ -346,7 +370,6 @@ var application = {
     //   console.log(response_json)
       response_json = response_json.map(
           function( item ){
-              item.help = item.help.replace("\n", "<br />") + "<br />"
               return item
           }
       )
@@ -365,6 +388,7 @@ var application = {
                   title: "name",
                   data: "name",
                   width: "12.5%",
+                  render: DataTable.render.text(),
               },
               // {
               //     title: "prog",
@@ -384,6 +408,7 @@ var application = {
               {
                   title: "help",
                   data: "help",
+                  render: textWithBreaks("<br />"),
                   width: "50%",
               },
           ],
@@ -450,18 +475,20 @@ var application = {
                   title: "name",
                   data: "name",
                   width: "12.5%",
+                  render: DataTable.render.text(),
               },
               {
                   title: "id",
                   data: "id",
                   width: "50%",
+                  render: DataTable.render.text(),
               },
               {
                   title: "context",
                   data: "context",
                   width: "50%",
                   render: function (data, type, row, meta)  {
-                      return JSON.stringify(data);
+                      return type === "display" ? escapeHtml(JSON.stringify(data)) : JSON.stringify(data);
                   },
               },
               {
@@ -632,7 +659,7 @@ var application = {
       var parent = target.parent().parent();
       // console.log( "found parent: ", parent );
       var name = parent.find( "td" ).eq( 0 ).text();
-      var text = parent.find( "td" ).eq( 1 ).html().replace("<br>", "\n");
+      var text = $( target ).closest( "table" ).DataTable().row( parent ).data().text;
     //   console.log( "found text: ", text )
 
       $( "form#queryForm > div > textarea#id_text" ).val( text )
@@ -692,31 +719,31 @@ var application = {
       switch ( typeof application.data ){
           case "undefined":
             //   console.log( "We found an Undefined!!" );
-              $( "#report" ).html( "<h1>" + application.data + "</h1>" )
+              $( "#report" ).append( $( "<h1></h1>" ).text( String( application.data ) ) )
               break;
           case "string":
             //   console.log( "We found a String!!" );
-              $( "#report" ).html( "<h1>" + application.data + "</h1>" )
+              $( "#report" ).append( $( "<h1></h1>" ).text( String( application.data ) ) )
               break;
           case "number":
             //   console.log( "We found a Number!!" );
-              $( "#report" ).html( "<h1>" + application.data + "</h1>" )
+              $( "#report" ).append( $( "<h1></h1>" ).text( String( application.data ) ) )
               break;
           case "bigint":
             //   console.log( "We found a BigInt!!" );
-              $( "#report" ).html( "<h1>" + application.data + "</h1>" )
+              $( "#report" ).append( $( "<h1></h1>" ).text( String( application.data ) ) )
               break;
           case "boolean":
             //   console.log( "We found a Boolean!!" );
-              $( "#report" ).html( "<h1>" + application.data + "</h1>" )
+              $( "#report" ).append( $( "<h1></h1>" ).text( String( application.data ) ) )
               break;
           case "symbol":
             //   console.log( "We found a Symbol!!" );
-              $( "#report" ).html( "<h1>" + application.data + "</h1>" )
+              $( "#report" ).append( $( "<h1></h1>" ).text( String( application.data ) ) )
               break;
           case "function":
             //   console.log( "We found a Function!!" );
-              $( "#report" ).html( "<h1>" + application.data + "</h1>" )
+              $( "#report" ).append( $( "<h1></h1>" ).text( String( application.data ) ) )
               break;
           case "object":
               if ( Array.isArray( application.data ) ){
@@ -789,7 +816,7 @@ var application = {
                 //   console.log("List: " + list)
                 //   console.log("Index: " + index)
                 //   console.log("Value: " + value)
-                  var item = $( "<li class='list-group-item'>" + value + "</li>" )
+                  var item = $( "<li class='list-group-item'></li>" ).text( String( value ) )
                   list.append(item);
               },
           )    
@@ -808,7 +835,7 @@ var application = {
               $.each(
                   row,
                   function( index, item ){
-                      item = $( "<td>" + item + "</td>" );
+                      item = $( "<td></td>" ).text( String( item ) );
                       table_row.append( item )
                   }
               )
@@ -830,9 +857,23 @@ var application = {
   draw_table: async function( event ){
       var table  = $( "<table class='display compact table table-striped table-hover table-bordered table-sm'></table>" )
       $( "#report" ).append( table )
+      // The configuration comes from the server. Titles and cells are text,
+      // never markup, so they are escaped here whatever the config says.
+      var config = Object.assign( {}, application.data );
+      config.columns = ( config.columns || [] ).map(
+          function ( column ) {
+              return Object.assign( {}, column, {
+                  title: escapeHtml( column.title ?? "" ),
+                  render: function ( data, type ) {
+                      var text = typeof data === "string" ? data : JSON.stringify( data ) ?? "";
+                      return type === "display" ? escapeHtml( text ) : text;
+                  },
+              } );
+          }
+      );
       new DataTable(
           table,
-          application.data
+          config
       )
   },
 
@@ -851,18 +892,11 @@ var application = {
       columns = columns.map(
           ( item ) => (
               {
-                  title: item,
+                  title: escapeHtml(item),
                   data: item,
                   render: function (data, type, row, meta)  {
                     data = JSON.stringify(data) ?? "";
-                    // console.log(data)
-                    data = data.replace( /</g, '&lt;' );
-                    // console.log(data)
-                    data = data.replace( />/g, '&gt;' );
-                    // console.log(data)
-                    data = data.replace( /&/g, '&amp;' );
-                    // console.log(data)
-                    return data
+                    return type === "display" ? escapeHtml(data) : data;
                   },
               }
           )
@@ -938,6 +972,8 @@ var application = {
       )
   },
 }
+export { application, escapeHtml };
+
 $( document ).ready(
   function(){
       application.init();

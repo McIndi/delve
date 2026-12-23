@@ -67,6 +67,21 @@ jobs:
       - name: Run Django tests
         run: python manage.py test
 
+  tests-frontend:
+    name: tests-frontend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Run frontend tests
+        run: npm test
+
   licences:
     name: licences
     runs-on: ubuntu-latest

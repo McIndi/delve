@@ -1,0 +1,24 @@
+{% extends "rest_framework/base.html" %}
+{% load rest_framework %}
+
+{# The stock log out link uses an inline onclick, which the Content-Security-Policy blocks. This menu logs out with a plain form button instead. #}
+{% block userlinks %}
+  {% if user.is_authenticated %}
+    <li class="dropdown">
+      <a href="#" class="dropdown-toggle" data-toggle="dropdown">
+        {{ user }}
+        <b class="caret"></b>
+      </a>
+      <ul class="dropdown-menu">
+        <li>
+          <form id="logoutForm" method="post" action="{% url 'rest_framework:logout' %}?next={{ request.path|urlencode }}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-link">Log out</button>
+          </form>
+        </li>
+      </ul>
+    </li>
+  {% else %}
+    {% optional_login request %}
+  {% endif %}
+{% endblock %}
