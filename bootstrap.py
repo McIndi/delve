@@ -84,6 +84,7 @@ def load_runtime_pin(plat: str, lock_path: pathlib.Path = RUNTIME_LOCK) -> dict:
     tag = lock["release_tag"]
     return {
         "release_tag": tag,
+        "top_level": list(entry.get("top_level", [])),
         "name": entry["name"],
         "sha256": entry["sha256"].lower(),
         "url": f"https://github.com/astral-sh/python-build-standalone/releases/download/{tag}/{quote(entry['name'])}",
@@ -340,19 +341,52 @@ def _stage_ignore(directory, names):
     return skip
 
 
-def assert_clean_tree(root: pathlib.Path) -> None:
-    """Exit the build when a secret or build environment is anywhere under the archive root."""
+# Names that must never be inside the runtime folder (python/) of an archive.
+RUNTIME_FORBIDDEN = (".env", ".env.*", ".venv*", ".sbom-tools*", ".git", "*.log", "*.sqlite3",
+                     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache")
+
+
+def runtime_tree_problems(python_dir: pathlib.Path, plat: str | None = None) -> list:
+    """List what does not belong in an extracted runtime folder.
+
+    Two rules. Nothing named in RUNTIME_FORBIDDEN may be anywhere under python/ (a package's own
+    .gitignore is fine, a .env or .venv is not). The entries at the top of python/ must be exactly
+    those of the pinned archive (top_level in python-runtime.lock.json), so a stray file or folder
+    next to the interpreter is refused.
+    """
+    import fnmatch
+    plat = plat or get_platform()[0]
+    problems = []
+    allowed = set(load_runtime_pin(plat)["top_level"])
+    for item in sorted(python_dir.iterdir()):
+        if item.name not in allowed:
+            problems.append(f"python/{item.name} is not in the pinned runtime layout")
+    for path in python_dir.rglob("*"):
+        if any(fnmatch.fnmatch(path.name, pat) for pat in RUNTIME_FORBIDDEN):
+            problems.append(str(path.relative_to(python_dir.parent)).replace("\\", "/"))
+    return problems
+
+
+def assert_clean_tree(root: pathlib.Path, plat: str | None = None) -> None:
+    """Exit the build when a secret, build environment or stray file is anywhere in the archive tree.
+
+    The runtime folder python/ is checked by its own rules (runtime_tree_problems): it is no longer skipped.
+    """
     import fnmatch
     bad = []
     for path in root.rglob("*"):
+        rel = str(path.relative_to(root)).replace("\\", "/")
+        if rel == "python" or rel.startswith("python/"):
+            continue
         if path.name in STAGE_KEEP:
             continue
         if any(fnmatch.fnmatch(path.name, pat) for pat in FORBIDDEN_IN_ARCHIVE):
-            bad.append(str(path.relative_to(root)))
-    # Python packages ship their own dotfiles (for example .gitignore files): those are not ours.
-    bad = [b for b in bad if not b.replace("\\", "/").startswith("python/")]
+            bad.append(rel)
+    python_dir = root / "python"
+    if python_dir.is_dir():
+        bad += runtime_tree_problems(python_dir, plat)
     if bad:
-        logging.error(f"Forbidden files in the archive tree {root}: {bad[:10]}")
+        logging.error(f"Forbidden or unexpected files in the archive tree {root}: {bad[:10]}")
         sys.exit(1)
 
 
@@ -425,6 +459,7 @@ def package(args):
         logging.info(f"Dry run: Would create zip {zip_name} from {assemble_dir}, excluding {exclude_patterns}")
         return
     assert_clean_tree(assemble_dir)
+    assert_inventories_match(assemble_dir)
     shutil.make_archive(
         str(zip_name).replace('.zip',''),
         'zip',
@@ -446,6 +481,7 @@ def package(args):
     if use_update_sbom(assemble_dir, dist_dir):
         logging.info("Update archive: sbom/ and THIRD_PARTY_NOTICES.md now list only what it contains")
     assert_clean_tree(assemble_dir)
+    assert_inventories_match(assemble_dir)
 
     # Create second package filename (without python version)
     zip_name_no_python = args.output or (dist_dir / f"DELVE_v{DELVE_VERSION}_{plat}_update.zip")
@@ -501,7 +537,76 @@ def build_sbom(args):
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copy2(full, dest / full.name)
     shutil.copy2(notices_full, assemble_dir / "THIRD_PARTY_NOTICES.md")
+    if "--without" in without:
+        # The runtime was stripped: the shipped vendored.cdx.json must not list Berkeley DB either.
+        dropped = drop_from_vendored(dest / "vendored.cdx.json", ["berkeley-db"])
+        logging.info(f"Stripped archive: removed {dropped} from the shipped vendored.cdx.json")
     logging.info(f"SBOM written to {full} and {dest / full.name}; update SBOM {update.name}")
+
+
+def drop_from_vendored(path: pathlib.Path, names) -> list:
+    """Remove the named components from a shipped vendored.cdx.json. Returns the names removed."""
+    import json
+    drop = {n.casefold() for n in names}
+    if not path.is_file():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    kept, removed = [], []
+    for comp in data.get("components", []):
+        (removed if comp.get("name", "").casefold() in drop else kept).append(comp)
+    if removed:
+        data["components"] = kept
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return [c["name"] for c in removed]
+
+
+def inventory_problems(assemble_dir: pathlib.Path) -> list:
+    """Compare the inventories shipped in a tree with what the tree holds.
+
+    Inventories are sbom/*.cdx.json (the SBOMs and the vendored file) and THIRD_PARTY_NOTICES.md.
+    A component is not held when the tree has no python/ folder (every runtime entry, every
+    Python package) or when python/ has no _dbm module (berkeley-db). Any inventory that still
+    lists such a component is a problem.
+    """
+    import json
+    has_python = (assemble_dir / "python").is_dir()
+    has_dbm = has_python and runtime_has_dbm(assemble_dir / "python")
+    vendored = json.loads((__here__ / "sbom" / "vendored.cdx.json").read_text(encoding="utf-8"))
+    absent = set()
+    if not has_dbm:
+        absent.add("berkeley-db")
+    if not has_python:
+        absent |= {c["name"].casefold() for c in vendored["components"]
+                   if any(p.get("name") == "delve:part" and p.get("value") == "runtime" for p in c.get("properties", []))}
+    problems = []
+    for path in sorted((assemble_dir / "sbom").glob("*.cdx.json")):
+        try:
+            comps = json.loads(path.read_text(encoding="utf-8")).get("components", [])
+        except ValueError:
+            problems.append(f"{path.name} is not valid JSON")
+            continue
+        for comp in comps:
+            if comp.get("name", "").casefold() in absent:
+                problems.append(f"sbom/{path.name} lists {comp['name']}, which this archive does not hold")
+            if not has_python and str(comp.get("purl", "")).startswith("pkg:pypi/"):
+                problems.append(f"sbom/{path.name} lists the Python package {comp['name']}, but the archive has no python/")
+    notices = assemble_dir / "THIRD_PARTY_NOTICES.md"
+    if notices.is_file():
+        for line in notices.read_text(encoding="utf-8").splitlines():
+            low = line.casefold()
+            first = low.strip("| ").split(" | ")[0].strip() if line.startswith("| ") else ""
+            for name in absent:
+                if first == name or low.startswith(f"* open: vendored {name}"):
+                    problems.append(f"THIRD_PARTY_NOTICES.md lists {name}, which this archive does not hold")
+    return problems
+
+
+def assert_inventories_match(assemble_dir: pathlib.Path) -> None:
+    """Exit the build when a shipped inventory lists a component the archive does not hold."""
+    problems = inventory_problems(assemble_dir)
+    if problems:
+        logging.error("Shipped inventories do not match the archive: " + "; ".join(problems[:10]))
+        sys.exit(1)
 
 
 def use_update_sbom(assemble_dir: pathlib.Path, dist_dir: pathlib.Path) -> bool:

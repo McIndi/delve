@@ -199,9 +199,86 @@ class TestBootstrap(unittest.TestCase):
 
     def test_assert_clean_tree_ignores_dotfiles_inside_python(self):
         root = self.tmp_path / "treepy"
-        (root / "python" / "lib").mkdir(parents=True)
-        (root / "python" / "lib" / ".gitignore").write_text("x")
+        python_dir = self.make_full_runtime(root)
+        (python_dir / "Lib").mkdir(exist_ok=True)
+        (python_dir / "Lib" / ".gitignore").write_text("x")
         bootstrap.assert_clean_tree(root)
+
+    PLAT = bootstrap.get_platform()[0]
+
+    def make_full_runtime(self, root):
+        python_dir = root / "python"
+        python_dir.mkdir(parents=True, exist_ok=True)
+        for name in bootstrap.load_runtime_pin(self.PLAT)["top_level"]:
+            if "." in name:
+                (python_dir / name).write_bytes(b"x")
+            else:
+                (python_dir / name).mkdir(exist_ok=True)
+        self.make_runtime(python_dir)
+        return python_dir
+
+    def test_runtime_subtree_is_validated_before_archiving(self):
+        root = self.tmp_path / "full"
+        python_dir = self.make_full_runtime(root)
+        (python_dir / "Lib").mkdir(exist_ok=True)
+        (python_dir / "Lib" / ".gitignore").write_text("package dotfile is fine")
+        bootstrap.assert_clean_tree(root)
+        for planted in (python_dir / ".env", python_dir / "Lib" / ".venv", python_dir / "Lib" / "run.log",
+                        python_dir / "Lib" / ".sbom-tools", python_dir / "Lib" / ".env.local",
+                        python_dir / "Lib" / ".pytest_cache", python_dir / "stray-top-level.txt"):
+            if planted.suffix in (".log", ".txt") or planted.name.startswith(".env"):
+                planted.write_text("x")
+            else:
+                planted.mkdir()
+            with self.assertRaises(SystemExit, msg=str(planted)):
+                bootstrap.assert_clean_tree(root)
+            if planted.is_dir():
+                planted.rmdir()
+            else:
+                planted.unlink()
+        bootstrap.assert_clean_tree(root)
+
+    def write_inventories(self, root, with_dbm_listed):
+        import json
+        sbom_dir = root / "sbom"
+        sbom_dir.mkdir(parents=True, exist_ok=True)
+        comps = [{"name": "bootswatch-themes", "version": "1"}]
+        if with_dbm_listed:
+            comps.append({"name": "berkeley-db", "version": "1"})
+        (sbom_dir / "vendored.cdx.json").write_text(json.dumps({"components": comps}))
+        (sbom_dir / "delve-1.0.0-x.cdx.json").write_text(json.dumps({"components": comps}))
+        rows = "| bootswatch-themes | 1 | MIT | any |  |\n"
+        if with_dbm_listed:
+            rows += "| berkeley-db | 1 | Sleepycat | linux |  |\n* OPEN: vendored berkeley-db 1: clause 3\n"
+        (root / "THIRD_PARTY_NOTICES.md").write_text(rows)
+
+    def test_inventories_must_not_list_berkeley_db_in_a_stripped_archive(self):
+        root = self.tmp_path / "stripped"
+        python_dir = self.make_full_runtime(root)
+        self.write_inventories(root, with_dbm_listed=True)
+        problems = bootstrap.inventory_problems(root)
+        self.assertEqual(len([p for p in problems if "berkeley-db" in p]), 4, problems)
+        with self.assertRaises(SystemExit):
+            bootstrap.assert_inventories_match(root)
+        # The strip alignment: drop it from the shipped vendored file, then SBOM and notices still fail
+        self.assertEqual(bootstrap.drop_from_vendored(root / "sbom" / "vendored.cdx.json", ["berkeley-db"]), ["berkeley-db"])
+        self.assertFalse([p for p in bootstrap.inventory_problems(root) if "vendored.cdx.json" in p])
+
+    def test_inventories_may_list_berkeley_db_when_the_runtime_still_has_it(self):
+        root = self.tmp_path / "unstripped"
+        python_dir = self.make_full_runtime(root)
+        dyn = python_dir / "lib" / "python3.14" / "lib-dynload"
+        dyn.mkdir(parents=True)
+        (dyn / "_dbm.cpython-314-x86_64-linux-gnu.so").write_bytes(b"x")
+        self.write_inventories(root, with_dbm_listed=True)
+        self.assertEqual(bootstrap.inventory_problems(root), [])
+
+    def test_update_archive_inventories_list_no_runtime_component(self):
+        root = self.tmp_path / "update"
+        self.write_inventories(root, with_dbm_listed=True)  # no python/ folder here
+        self.assertTrue(bootstrap.inventory_problems(root))
+        self.write_inventories(root, with_dbm_listed=False)
+        self.assertEqual(bootstrap.inventory_problems(root), [])
 
     def test_use_update_sbom_swaps_in_the_update_pair(self):
         dist = self.tmp_path / "dist2"

@@ -34,11 +34,22 @@ PLATFORMS = ("windows", "linux")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 
-def _check_zip(path: Path, version: str, plat: str, update: bool, problems: list[str]) -> None:
+def _components(data: dict) -> set[tuple[str, str]]:
+    return {(c.get("name", ""), c.get("version", "")) for c in data.get("components", [])}
+
+
+def _check_zip(path: Path, version: str, plat: str, update: bool, problems: list[str],
+               intended: Path | None = None) -> None:
+    """Check one zip. `intended` is the SBOM asset that must describe it: the SBOM inside the zip
+    must be valid CycloneDX 1.6 for this version and list the same components and versions."""
+    embedded = None
     try:
         with zipfile.ZipFile(path) as z:
             bad = z.testzip()
             names = set(z.namelist())
+            member = f"sbom/delve-{version}-{plat}{'-update' if update else ''}.cdx.json"
+            if member in names:
+                embedded = z.read(member)
     except zipfile.BadZipFile:
         problems.append(f"not a readable zip: {path}")
         return
@@ -49,6 +60,27 @@ def _check_zip(path: Path, version: str, plat: str, update: bool, problems: list
     for name in wanted:
         if name not in names:
             problems.append(f"{path.name} does not contain {name}")
+    if embedded is not None:
+        try:
+            data = json.loads(embedded.decode("utf-8"))
+        except ValueError as exc:
+            problems.append(f"{path.name}: the embedded SBOM is not valid JSON ({exc})")
+        else:
+            if data.get("bomFormat") != "CycloneDX" or data.get("specVersion") != "1.6":
+                problems.append(f"{path.name}: the embedded SBOM is not CycloneDX 1.6")
+            elif data.get("metadata", {}).get("component", {}).get("version") != version:
+                problems.append(f"{path.name}: the embedded SBOM is for another version")
+            if intended is not None and intended.is_file():
+                try:
+                    want = _components(json.loads(intended.read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    want = None  # the asset itself is reported by _check_sbom
+                if want is not None:
+                    have = _components(data)
+                    for name, ver in sorted(have - want):
+                        problems.append(f"{path.name}: embedded SBOM lists {name} {ver}, which {intended.name} does not")
+                    for name, ver in sorted(want - have):
+                        problems.append(f"{path.name}: embedded SBOM lacks {name} {ver}, which {intended.name} lists")
     other = f"sbom/delve-{version}-{plat}{'' if update else '-update'}.cdx.json"
     if other in names:
         problems.append(f"{path.name} contains the wrong archive's SBOM {other}")
@@ -96,12 +128,15 @@ def assets(dist: Path, notices: Path, version: str) -> tuple[list[Path], list[st
                 problems.append(f"empty file: {path}")
                 continue
             found.append(path)
-            if label == "full zip":
-                _check_zip(path, version, plat, False, problems)
-            elif label == "update zip":
-                _check_zip(path, version, plat, True, problems)
-            else:
+            if label in ("SBOM", "update SBOM"):
                 _check_sbom(path, version, problems)
+        for label, update in (("full zip", False), ("update zip", True)):
+            zips = [p for p in found if p.parent == folder and p.suffix == ".zip"
+                    and (p.name.endswith("_update.zip") == update)]
+            sboms = [p for p in found if p.parent == folder / "sbom"
+                     and (p.name.endswith("-update.cdx.json") == update)]
+            if zips:
+                _check_zip(zips[0], version, plat, update, problems, sboms[0] if sboms else None)
         # No stray archives or SBOMs in the folder that a loose glob would pick up.
         known = {p.name for p in found if p.parent in (folder, folder / "sbom")}
         for where in (folder, folder / "sbom"):

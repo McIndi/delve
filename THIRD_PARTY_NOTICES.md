@@ -11,8 +11,8 @@ python-build-standalone archive.
 The Platform column says which platform archive lists the entry. `windows`: only the Windows archive
 (Python packages the lock marks `sys_platform == "win32"`, and runtime parts seen only in the Windows
 build). `linux`: only the Linux archive (runtime libraries that only the Linux build links). `any`:
-listed for both. `any` is not a claim that both builds contain the entry: a runtime library seen on one
-platform's link list and not ruled out for the other is marked `any`.
+no platform restriction is recorded for the entry. `any` is not a claim that either build contains the
+entry: it only means nothing limits the entry to one platform.
 
 Policy: McIndi licence policy of 2026-12-23. Allowed licences need no review. LGPL, MPL-2.0, dual
 licences with an option outside the allow list, CC BY and packages without licence metadata are

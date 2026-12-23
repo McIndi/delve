@@ -29,12 +29,12 @@ python bootstrap.py extract_python \
 ```
 
 ### `run_pip_install`
-Install Python requirements into the assembled Python environment.
+Install the pinned Python packages (`requirements.lock.txt`) into the assembled Python environment.
 
 ```bash
 python bootstrap.py run_pip_install \
     --python-executable build/assemble/python/python3 \
-    --requirements requirements.txt
+    --requirements requirements.lock.txt
 ```
 
 ### `run_npm_install`

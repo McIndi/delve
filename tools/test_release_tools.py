@@ -108,12 +108,12 @@ class ReleaseAssets(unittest.TestCase):
                            "metadata": {"component": {"version": version or self.VERSION}},
                            "components": [{"name": "x"}]})
 
-    def make_zip(self, path: Path, plat: str, update: bool, version=None):
+    def make_zip(self, path: Path, plat: str, update: bool, version=None, content=None):
         import zipfile
         v = version or self.VERSION
         sbom_name = f"sbom/delve-{v}-{plat}{'-update' if update else ''}.cdx.json"
         with zipfile.ZipFile(path, "w") as z:
-            z.writestr(sbom_name, "{}")
+            z.writestr(sbom_name, content if content is not None else self.sbom_json(v))
             z.writestr("THIRD_PARTY_NOTICES.md", "n")
             z.writestr("LICENSE", "l")
             if not update:
@@ -198,6 +198,40 @@ class ReleaseAssets(unittest.TestCase):
             self.build_tree(root)
             self.make_zip(root / "dist" / "linux-dist" / "DELVE_v1.0.0_linux_update.zip", "linux", False)
             self.assertTrue(any("update archive but contains python/" in p for p in self.run_assets(root)[1]))
+
+    def test_embedded_sbom_that_differs_from_the_asset_fails(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build_tree(root)
+            other = json.loads(self.sbom_json())
+            other["components"] = [{"name": "x", "version": ""}, {"name": "berkeley-db", "version": "1"}]
+            self.make_zip(root / "dist" / "linux-dist" / "DELVE_v1.0.0_cpython-3.15.3_linux.zip", "linux", False,
+                          content=json.dumps(other))
+            problems = self.run_assets(root)[1]
+            self.assertTrue(any("embedded SBOM lists berkeley-db" in p for p in problems), problems)
+
+    def test_embedded_sbom_missing_a_component_fails(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build_tree(root)
+            fewer = json.loads(self.sbom_json())
+            fewer["components"] = []
+            self.make_zip(root / "dist" / "windows-dist" / "DELVE_v1.0.0_windows_update.zip", "windows", True,
+                          content=json.dumps(fewer))
+            problems = self.run_assets(root)[1]
+            self.assertTrue(any("embedded SBOM lacks x" in p for p in problems), problems)
+
+    def test_embedded_sbom_that_is_not_json_or_not_cyclonedx_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build_tree(root)
+            zpath = root / "dist" / "linux-dist" / "DELVE_v1.0.0_linux_update.zip"
+            self.make_zip(zpath, "linux", True, content="{not json")
+            self.assertTrue(any("not valid JSON" in p for p in self.run_assets(root)[1]))
+            self.make_zip(zpath, "linux", True, content='{"bomFormat": "SPDX"}')
+            self.assertTrue(any("not CycloneDX 1.6" in p for p in self.run_assets(root)[1]))
 
     def test_sbom_for_another_version_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -298,6 +332,13 @@ class SbomForArchives(unittest.TestCase):
         self.assertEqual(names, {"bootswatch-themes"})
         text = sbom.render(merged["components"])
         self.assertNotRegex(text, r"(?m)^\* OPEN:")
+
+    def test_any_is_defined_as_no_recorded_restriction(self):
+        text = sbom.render(sbom.merge([self.vendored], platform="linux")["components"])
+        self.assertIn("no platform restriction is recorded", text)
+        self.assertNotIn("listed for both", text)
+        guide = (sbom.ROOT / "docs" / "licences-and-sbom.md").read_text(encoding="utf-8")
+        self.assertIn("`any` means no platform restriction is recorded", guide)
 
     def test_platform_labels_are_only_any_linux_windows(self):
         for comp in self.vendored["components"]:
