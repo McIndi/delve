@@ -46,3 +46,16 @@ class ContentSecurityPolicyTests(TestCase):
         html = response.content.decode()
         self.assertEqual(re.findall(r"\son[a-z]+\s*=", html), [])
         self.assertIn('id="logoutForm"', html)
+
+
+class BaseTemplateStaticTests(TestCase):
+    """The base template must not link static files that do not exist."""
+
+    def test_dense_assets(self):
+        from django.contrib.staticfiles import finders
+        from django.template.loader import render_to_string
+
+        html = render_to_string("events/base.html")
+        self.assertNotIn("js/dense.js", html)
+        self.assertIn("css/dense.css", html)
+        self.assertIsNotNone(finders.find("css/dense.css"))
