@@ -23,9 +23,18 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.lock.txt
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the pinned SBOM tools
+        run: |
+          python -m venv .sbom-tools
+          .sbom-tools\Scripts\python -m pip install -r tools/requirements-sbom.txt
+          npm ci --prefix tools/sbom-npm
       - name: Run build script
-        run: python bootstrap.py all
+        run: python bootstrap.py all --sbom-cyclonedx-py .sbom-tools\Scripts\cyclonedx-py.exe
       - name: Cache node modules
         uses: actions/cache@v4
         with:
@@ -44,7 +53,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-dist
-          path: dist/DELVE_*.zip
+          path: |
+            dist/DELVE_*.zip
+            dist/sbom/*.cdx.json
 
   build-test-linux:
     name: Build and Test on Ubuntu
@@ -64,9 +75,18 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.lock.txt
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the pinned SBOM tools
+        run: |
+          python -m venv .sbom-tools
+          .sbom-tools/bin/python -m pip install -r tools/requirements-sbom.txt
+          npm ci --prefix tools/sbom-npm
       - name: Run build script
-        run: python bootstrap.py all
+        run: python bootstrap.py all --sbom-cyclonedx-py .sbom-tools/bin/cyclonedx-py
       - name: Cache node modules
         uses: actions/cache@v4
         with:
@@ -113,7 +133,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-dist
-          path: dist/DELVE_*.zip
+          path: |
+            dist/DELVE_*.zip
+            dist/sbom/*.cdx.json
 
   release:
     name: Create Release and Upload All Artifacts
@@ -147,7 +169,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Upload Release Assets
         run: |
-          for file in dist/**/*.zip; do
+          for file in dist/*/*.zip dist/*/sbom/*.cdx.json THIRD_PARTY_NOTICES.md; do
             gh release upload "v${{ needs.build-test-linux.outputs.version }}" "$file" --clobber
           done
         env:

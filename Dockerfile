@@ -1,19 +1,17 @@
 # Stage 1: Frontend build
 FROM node:24-bookworm-slim AS frontend
 WORKDIR /app
-COPY package.json ./
+COPY package.json package-lock.json ./
 COPY webpack.config.js ./
 COPY frontend ./frontend
-# Install git (needed for npm install)
-RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
-RUN npm install
+RUN npm ci
 RUN npx webpack --config webpack.config.js
 
 # Stage 2: Python builder
 FROM python:slim AS builder
 WORKDIR /app
-COPY requirements.txt .
-RUN python -m pip install --upgrade pip && pip install -r requirements.txt
+COPY requirements.lock.txt .
+RUN python -m pip install --upgrade pip && pip install -r requirements.lock.txt
 COPY . .
 COPY --from=frontend /app/staticfiles ./staticfiles
 RUN python manage.py collectstatic --no-input

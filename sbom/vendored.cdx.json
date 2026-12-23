@@ -1,0 +1,1136 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "delve-vendored",
+      "version": "0"
+    },
+    "properties": [
+      {
+        "name": "delve:note",
+        "value": "Hand-written entries for vendored files and the python-build-standalone runtime in the release zips. Checked by tools/check_licenses.py."
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "vendored/bootswatch-themes@5.3.3",
+      "name": "bootswatch-themes",
+      "version": "5.3.3",
+      "description": "Six Bootswatch themes (darkly, sandstone, sketchy, slate, solar, vapor) copied into static/css/themes. Each file embeds a Bootstrap 5.3.3 build (MIT). Copyright 2012-2024 Thomas Park (header in each file).",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://bootswatch.com"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/thomaspark/bootswatch/blob/v5/LICENSE"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:vendored-path",
+          "value": "static/css/themes/*.min.css"
+        },
+        {
+          "name": "delve:note",
+          "value": "Some themes @import web fonts from fonts.googleapis.com at runtime (Lato, Roboto, Neucha, Cabin Sketch, Source Sans Pro). Those fonts are not shipped in Delve. Their licences (OFL-1.1 or Apache-2.0) apply to Google's copies."
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "vendored/python-build-standalone@20261215",
+      "name": "python-build-standalone",
+      "version": "20261215",
+      "description": "Build scripts and patches that produce the CPython runtime in the release zips. The zips contain its output, not its source files. Release tag is the one audited. bootstrap.py downloads the latest release at build time.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "Astral Software Inc."
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (python/ directory)"
+        },
+        {
+          "name": "delve:note",
+          "value": "MPL-2.0 covers the PBS repo files. We ship none of them and change none."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/cpython@3.14.11",
+      "name": "cpython",
+      "version": "3.14.11",
+      "description": "CPython interpreter and standard library in the release zips. Documentation code samples are also 0BSD. Version audited. The build takes the newest stable asset.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Python-2.0"
+          }
+        },
+        {
+          "license": {
+            "id": "CNRI-Python"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "Python Software Foundation"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.python.org"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.cpython.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (python/)"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/pip-bundled-libraries@26.3.1",
+      "name": "pip-bundled-libraries",
+      "version": "26.3.1",
+      "description": "pip 26.3.1 is bundled in the standalone CPython and carries about 20 vendored libraries under pip/_vendor: cachecontrol, certifi (MPL-2.0, unmodified), distlib, distro, idna, msgpack, packaging (Apache-2.0 OR BSD-2-Clause), pkg_resources, platformdirs, pygments, pyproject_hooks, requests, resolvelib, rich, tomli, tomli_w, truststore, urllib3. Licence files are in pip-26.3.1.dist-info/licenses.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        },
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        },
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        },
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        },
+        {
+          "license": {
+            "id": "ISC"
+          }
+        },
+        {
+          "license": {
+            "id": "PSF-2.0"
+          }
+        },
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://pip.pypa.io"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (python/Lib/site-packages/pip)"
+        },
+        {
+          "name": "delve:note",
+          "value": "Installed by the standalone build. The pinned lock does not list it. cyclonedx-py reports pip itself."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/openssl@3.x",
+      "name": "openssl",
+      "version": "3.x",
+      "description": "OpenSSL 3 (libssl, libcrypto) for ssl and hashlib. Apache-2.0: OpenSSL ships no NOTICE file.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.openssl-3.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux and windows"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/libffi@pbs-20261215",
+      "name": "libffi",
+      "version": "pbs-20261215",
+      "description": "libffi for ctypes.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.libffi.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux and windows"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/expat@pbs-20261215",
+      "name": "expat",
+      "version": "pbs-20261215",
+      "description": "Expat XML parser for pyexpat.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.expat.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/zlib@pbs-20261215",
+      "name": "zlib",
+      "version": "pbs-20261215",
+      "description": "zlib / zlib-ng for zlib and gzip modules.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.zlib.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux and windows"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/liblzma@pbs-20261215",
+      "name": "liblzma",
+      "version": "pbs-20261215",
+      "description": "XZ Utils liblzma for the lzma module. Text matches 0BSD.",
+      "licenses": [
+        {
+          "license": {
+            "id": "0BSD"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.liblzma.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/mpdecimal@pbs-20261215",
+      "name": "mpdecimal",
+      "version": "pbs-20261215",
+      "description": "mpdecimal for the decimal module.",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.mpdecimal.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/zstd@pbs-20261215",
+      "name": "zstd",
+      "version": "pbs-20261215",
+      "description": "Zstandard for compression.zstd. Upstream zstd is dual BSD-3-Clause OR GPL-2.0-only. We use the BSD-3-Clause terms, the file python-build-standalone ships.",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.zstd.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:dual-licence-choice",
+          "value": "BSD-3-Clause"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/libedit@pbs-20261215",
+      "name": "libedit",
+      "version": "pbs-20261215",
+      "description": "libedit for readline.",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.libedit.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/libuuid@pbs-20261215",
+      "name": "libuuid",
+      "version": "pbs-20261215",
+      "description": "libuuid (util-linux) for uuid.",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.libuuid.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/libtommath@unknown",
+      "name": "libtommath",
+      "version": "unknown",
+      "description": "libtommath, linked by the Windows Tcl build (libtommath in the extension link list). python-build-standalone ships no licence file for it. libtommath upstream is public domain or Unlicense. NOT confirmed from the PBS licence files.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Unlicense"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.tcl.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "windows"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:unconfirmed",
+          "value": "licence taken from libtommath upstream, not from a PBS file"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/microsoft-visual-cpp-redistributable@14",
+      "name": "microsoft-visual-cpp-redistributable",
+      "version": "14",
+      "description": "vcruntime140.dll and vcruntime140_1.dll in the Windows python/ folder (python-build-standalone). Microsoft Visual C++ Redistributable, Microsoft Software License Terms. Allowed by Grant, 2026-12-23. Never ship the DLLs alone or modified.",
+      "licenses": [
+        {
+          "license": {
+            "name": "Microsoft Software License Terms"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "Microsoft Corporation"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "Windows release zip (python/)"
+        },
+        {
+          "name": "delve:note",
+          "value": "Unmodified. Part of the zip, never shipped alone."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/bzip2@pbs-20261215",
+      "name": "bzip2",
+      "version": "pbs-20261215",
+      "description": "bzip2 for the bz2 module. BSD-style licence with its own name. Not named in the policy.",
+      "licenses": [
+        {
+          "license": {
+            "id": "bzip2-1.0.6"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.bzip2.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/sqlite@pbs-20261215",
+      "name": "sqlite",
+      "version": "pbs-20261215",
+      "description": "SQLite for sqlite3. Public domain dedication, no SPDX id. Not named in the policy.",
+      "licenses": [
+        {
+          "license": {
+            "name": "Public Domain"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.sqlite.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux and windows"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/ncurses@pbs-20261215",
+      "name": "ncurses",
+      "version": "pbs-20261215",
+      "description": "ncurses (ncursesw, panelw) for curses. MIT-style X11 licence. Not named in the policy. SPDX id chosen from the licence text, confirm.",
+      "licenses": [
+        {
+          "license": {
+            "id": "X11"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.ncurses.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/tcl-tk@pbs-20261215",
+      "name": "tcl-tk",
+      "version": "pbs-20261215",
+      "description": "Tcl/Tk for tkinter (and Tix, same licence text). BSD-style Tcl licence. Grant ruled it allowed on 2026-12-23: the text is in THIRD_PARTY_NOTICES.md.",
+      "licenses": [
+        {
+          "license": {
+            "id": "TCL"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.tcl.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux and windows"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/freetype@pbs-20261215",
+      "name": "freetype",
+      "version": "pbs-20261215",
+      "description": "FreeType for tkinter fonts (Linux). FreeType Project Licence, a BSD-style licence with a credit clause. Upstream also offers GPL-2.0. Not named in the policy.",
+      "licenses": [
+        {
+          "license": {
+            "id": "FTL"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.freetype.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/fontconfig@pbs-20261215",
+      "name": "fontconfig",
+      "version": "pbs-20261215",
+      "description": "fontconfig for tkinter (Linux). MIT-style permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "licenses": [
+        {
+          "license": {
+            "id": "HPND-sell-variant"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.fontconfig.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/libX11@pbs-20261215",
+      "name": "libX11",
+      "version": "pbs-20261215",
+      "description": "libX11 for tkinter (Linux). X.Org permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "licenses": [
+        {
+          "license": {
+            "id": "X11"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.libX11.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/libXau@pbs-20261215",
+      "name": "libXau",
+      "version": "pbs-20261215",
+      "description": "libXau for tkinter (Linux). X.Org permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "licenses": [
+        {
+          "license": {
+            "id": "HPND-sell-variant"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.libXau.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/libXft@pbs-20261215",
+      "name": "libXft",
+      "version": "pbs-20261215",
+      "description": "libXft for tkinter (Linux). X.Org permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "licenses": [
+        {
+          "license": {
+            "id": "HPND-sell-variant"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.libXft.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/libXrender@pbs-20261215",
+      "name": "libXrender",
+      "version": "pbs-20261215",
+      "description": "libXrender for tkinter (Linux). X.Org permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "licenses": [
+        {
+          "license": {
+            "id": "HPND-sell-variant"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.libXrender.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/libxcb@pbs-20261215",
+      "name": "libxcb",
+      "version": "pbs-20261215",
+      "description": "libxcb for tkinter (Linux). X.Org permission notice. SPDX id chosen from the text, confirm. Not named in the policy.",
+      "licenses": [
+        {
+          "license": {
+            "id": "X11"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.libxcb.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "vendored/berkeley-db@pbs-20261215",
+      "name": "berkeley-db",
+      "version": "pbs-20261215",
+      "description": "Berkeley DB, linked into the dbm module on Linux (db in the extension link list). Clause 3 of this licence asks that source for the software that uses DB be available. Not named in the policy. Needs a decision.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Sleepycat"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "via python-build-standalone"
+      },
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/astral-sh/python-build-standalone"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/astral-sh/python-build-standalone/blob/main/LICENSE.bdb.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "delve:shipped-in",
+          "value": "release zips (statically linked into python/)"
+        },
+        {
+          "name": "delve:platform-evidence",
+          "value": "linux"
+        },
+        {
+          "name": "delve:note",
+          "value": "Statically linked into the python-build-standalone CPython. Licence text is in python/licenses of the upstream archive."
+        },
+        {
+          "name": "delve:risk",
+          "value": "Clause 3 of the Sleepycat-style licence"
+        }
+      ]
+    }
+  ]
+}

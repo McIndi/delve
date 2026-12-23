@@ -1,5 +1,4 @@
 uploads/
-package-lock.json
 prompts.txt
 node_modules/
 staticfiles/

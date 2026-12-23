@@ -121,11 +121,10 @@ def clean(args):
             "*.log",
             "build.log",
             "node_modules",
-            "package-lock.json"
         ]
     else:
         if args.node:
-            patterns += ["node_modules", "package-lock.json"]
+            patterns += ["node_modules"]
         if args.python:
             patterns += ["build", "dist", "__pycache__", "*.log", "build.log"]
         if args.static:
@@ -135,6 +134,9 @@ def clean(args):
     logging.info(f"Cleaning patterns: {patterns}")
     for match in rglob_patterns(args.path, patterns):
         if match.name == "bootstrap.log":
+            continue
+        # The pinned SBOM tools are installed before the build and used at its end.
+        if {"sbom-npm", ".sbom-tools", ".sbom-tools-local"} & set(match.parts):
             continue
         if args.dry_run:
             logging.info(f"Dry run: Would remove {match}")
@@ -247,9 +249,9 @@ def extract_python(args):
 
 
 def run_pip_install(args):
-    """Run pip install -r requirements.txt using the downloaded Python."""
+    """Run pip install -r requirements.lock.txt (pinned versions) using the downloaded Python."""
     python_exe = args.python_executable or (args.assemble_dir / ("bin/python3" if os.name != "nt" else "python.exe"))
-    requirements = args.requirements or "requirements.txt"
+    requirements = args.requirements or "requirements.lock.txt"
     cmd = [str(python_exe), "-m", "pip", "install", "-r", str(requirements)]
     if args.dry_run:
         logging.info(f"Dry run: Would run: {' '.join(cmd)}")
@@ -261,12 +263,12 @@ def run_pip_install(args):
 
 
 def run_npm_install(args):
-    """Run npm install in the specified directory."""
+    """Run npm ci (exact versions from package-lock.json) in the specified directory."""
     npm_exe = args.npm_executable or "npm"
     logging.debug(f"Using npm executable: {npm_exe}")
     cwd = args.directory or __here__
     logging.debug(f"Using working directory: {cwd}")
-    cmd = f"{npm_exe} install --fetch-retries=5"
+    cmd = f"{npm_exe} ci --fetch-retries=5"
     logging.debug(f"Running command: {cmd} in {cwd}")
     if args.dry_run:
         logging.info(f"Dry run: Would run: {cmd} in {cwd}")
@@ -274,7 +276,7 @@ def run_npm_install(args):
     result = subprocess.run(cmd, cwd=str(cwd), shell=True)
     logging.debug(f"Command output: {result.stdout}")
     if result.returncode != 0:
-        logging.error(f"npm install failed with exit code {result.returncode}")
+        logging.error(f"npm ci failed with exit code {result.returncode}")
         sys.exit(result.returncode)
 
 
@@ -422,9 +424,41 @@ def package(args):
     logging.info(f"Created package without python: {zip_name_no_python}")
 
 
+def build_sbom(args):
+    """Check licences, then build the SBOM from the assembled Python.
+
+    The SBOM goes to dist/sbom/ (attached to the release) and to sbom/ inside
+    the assemble dir, so every zip carries it next to LICENSE and
+    THIRD_PARTY_NOTICES.md.
+    """
+    plat, _ = get_platform()
+    assemble_dir = args.assemble_dir.resolve()
+    python_exe = assemble_dir / "python" / ("python.exe" if plat == "windows" else "bin/python3")
+    sbom_name = f"delve-{DELVE_VERSION}-{plat}.cdx.json"
+    out = args.dist_dir.resolve() / "sbom" / sbom_name
+    check = [str(python_exe), str(__here__ / "tools" / "check_licenses.py"), "--root", str(__here__)]
+    build = [
+        sys.executable, str(__here__ / "tools" / "sbom.py"), "build",
+        "--python", str(python_exe), "--cyclonedx-py", str(args.cyclonedx_py), "--out", str(out),
+    ]
+    if args.dry_run:
+        logging.info(f"Dry run: Would run: {' '.join(check)}")
+        logging.info(f"Dry run: Would run: {' '.join(build)}")
+        return
+    for cmd in (check, build):
+        result = subprocess.run(cmd)
+        if result.returncode != 0:
+            logging.error(f"SBOM step failed with exit code {result.returncode}: {' '.join(cmd)}")
+            sys.exit(result.returncode)
+    dest = assemble_dir / "sbom"
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(out, dest / sbom_name)
+    logging.info(f"SBOM written to {out} and {dest / sbom_name}")
+
+
 # --- Run All Steps ---
 def run_all(args):
-    """Run all steps in order: clean, download_python, extract_python, run_pip_install, run_npm_install, build_frontend, collectstatic, package."""
+    """Run all steps in order: clean, download_python, extract_python, run_pip_install, run_npm_install, build_frontend, collectstatic, stage, sbom, package."""
     logging.info("Starting clean step")
     clean_args = argparse.Namespace(
         all=args.clean_all,
@@ -495,6 +529,15 @@ def run_all(args):
     )
     stage_for_package(stage_args)
 
+    logging.info("Starting SBOM step")
+    sbom_args = argparse.Namespace(
+        assemble_dir=args.package_assemble_dir,
+        dist_dir=args.package_dist_dir,
+        cyclonedx_py=args.sbom_cyclonedx_py,
+        dry_run=args.dry_run,
+    )
+    build_sbom(sbom_args)
+
     logging.info("Starting package step")
     package_args = argparse.Namespace(
         assemble_dir=args.package_assemble_dir,
@@ -533,14 +576,14 @@ def main():
     extract_parser.set_defaults(func=extract_python)
 
     # run_pip_install
-    pip_parser = subparsers.add_parser("run_pip_install", help="Run pip install -r requirements.txt using downloaded Python")
+    pip_parser = subparsers.add_parser("run_pip_install", help="Run pip install -r requirements.lock.txt using downloaded Python")
     pip_parser.add_argument("--python-executable", type=pathlib.Path, help="Python executable to use")
     pip_parser.add_argument("--requirements", type=pathlib.Path, help="Requirements file to use")
     pip_parser.add_argument("--assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble"/"python", help="Where Python is extracted")
     pip_parser.set_defaults(func=run_pip_install)
 
     # run_npm_install
-    npm_parser = subparsers.add_parser("run_npm_install", help="Run npm install in the specified directory")
+    npm_parser = subparsers.add_parser("run_npm_install", help="Run npm ci in the specified directory")
     npm_parser.add_argument("--npm-executable", default="npm", help="npm executable to use")
     npm_parser.add_argument("--directory", type=pathlib.Path, default=__here__, help="Directory to run npm install in")
     npm_parser.set_defaults(func=run_npm_install)
@@ -567,6 +610,13 @@ def main():
     stage_parser.set_defaults(func=stage_for_package)
 
     # package
+    # sbom
+    sbom_parser = subparsers.add_parser("sbom", help="Check licences and build the SBOM from the assembled Python")
+    sbom_parser.add_argument("--assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble", help="Assembled release tree")
+    sbom_parser.add_argument("--dist-dir", type=pathlib.Path, default=__here__/"dist", help="Where dist/sbom goes")
+    sbom_parser.add_argument("--cyclonedx-py", type=pathlib.Path, required=True, help="Path to the pinned cyclonedx-py")
+    sbom_parser.set_defaults(func=build_sbom)
+
     package_parser = subparsers.add_parser("package", help="Create a zip file for deployment")
     package_parser.add_argument("--assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble", help="Directory to package")
     package_parser.add_argument("--dist-dir", type=pathlib.Path, default=__here__/"dist", help="Where to put the zip")
@@ -610,6 +660,8 @@ def main():
     all_parser.add_argument("--package-assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble", help="Directory to package")
     all_parser.add_argument("--package-dist-dir", type=pathlib.Path, default=__here__/"dist", help="Where to put the zip")
     all_parser.add_argument("--package-output", type=pathlib.Path, help="Output zip file name")
+    # sbom args
+    all_parser.add_argument("--sbom-cyclonedx-py", type=pathlib.Path, required=True, help="Path to the pinned cyclonedx-py (see docs/licences-and-sbom.md)")
     all_parser.set_defaults(func=run_all)
 
     args = parser.parse_args()

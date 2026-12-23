@@ -9,13 +9,11 @@
   "keywords": [],
   "author": "",
   "dependencies": {
-    "@codemirror/language-data": "github:codemirror/language-data",
     "@popperjs/core": "^2.11.8",
     "bootstrap": "^5.3.3",
     "bootstrap-icons": "^1.11.3",
     "chart.js": "^4.4.4",
     "chartjs-adapter-moment": "^1.0.1",
-    "codemirror": "^6.0.1",
     "datatables.net-bs5": "^2.1.6",
     "datatables.net-buttons": "^3.1.2",
     "datatables.net-buttons-bs5": "^3.1.2",
@@ -23,7 +21,6 @@
     "datatables.net-rowreorder-bs5": "^1.5.0",
     "datatables.net-searchbuilder-bs5": "^1.8.0",
     "datatables.net-searchpanes-bs5": "^2.3.2",
-    "font-awesome": "^4.7.0",
     "jquery": "^3.7.1",
     "jszip": "^3.10.1",
     "moment": "^2.30.1"

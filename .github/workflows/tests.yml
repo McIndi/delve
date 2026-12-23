@@ -23,7 +23,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements.lock.txt
       - name: Run Django tests
         run: python manage.py test
 
@@ -62,6 +62,43 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements.lock.txt
       - name: Run Django tests
         run: python manage.py test
+
+  licences:
+    name: licences
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.6'
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the pinned Python lock
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.lock.txt
+      - name: Install the pinned SBOM tools
+        run: |
+          python -m venv .sbom-tools
+          .sbom-tools/bin/python -m pip install -r tools/requirements-sbom.txt
+          npm ci --prefix tools/sbom-npm
+      - name: Test the licence checker
+        run: python -m unittest discover -s tools -p "test_*.py"
+      - name: Check licences
+        run: python tools/check_licenses.py
+      - name: Build the SBOM
+        run: python tools/sbom.py build --python "$(which python)" --cyclonedx-py .sbom-tools/bin/cyclonedx-py --out dist/sbom/delve-ci-linux.cdx.json
+      - name: Check THIRD_PARTY_NOTICES.md matches the SBOM
+        run: python tools/sbom.py notices --sbom dist/sbom/delve-ci-linux.cdx.json --check
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-linux
+          path: dist/sbom/*.cdx.json
