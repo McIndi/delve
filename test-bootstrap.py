@@ -2,6 +2,7 @@
 """
 Sanity checks for delve-reorg/bootstrap.py subcommands using unittest.
 """
+import shutil
 import subprocess
 import unittest
 import tempfile
@@ -244,7 +245,7 @@ class TestBootstrap(unittest.TestCase):
         python_dir = self.make_full_runtime(root)
         pin = bootstrap.load_runtime_pin(self.PLAT)
         victim = next(n for n in pin["top_level"] if "." not in n)  # a folder, such as share or Scripts
-        (python_dir / victim).rmdir()
+        shutil.rmtree(python_dir / victim)
         problems = bootstrap.runtime_tree_problems(python_dir, self.PLAT)
         self.assertTrue(any(victim in p and "missing" in p for p in problems), problems)
         with self.assertRaises(SystemExit):
@@ -255,7 +256,7 @@ class TestBootstrap(unittest.TestCase):
         python_dir = self.make_full_runtime(root)
         pin = bootstrap.load_runtime_pin(self.PLAT)
         victim = next(n for n in pin["top_level"] if "." not in n)
-        (python_dir / victim).rmdir()
+        shutil.rmtree(python_dir / victim)
         self.assertTrue(bootstrap.runtime_tree_problems(python_dir, self.PLAT, pin))
         pin = dict(pin, top_level_optional=[victim])
         self.assertEqual(bootstrap.runtime_tree_problems(python_dir, self.PLAT, pin), [])
