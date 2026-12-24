@@ -85,6 +85,9 @@ def load_runtime_pin(plat: str, lock_path: pathlib.Path = RUNTIME_LOCK) -> dict:
     return {
         "release_tag": tag,
         "top_level": list(entry.get("top_level", [])),
+        # Entries of top_level that the pinned archive may lack. Empty today: every entry was read
+        # from the pinned archive itself, so all are required. Add a name here only with a reason.
+        "top_level_optional": list(entry.get("top_level_optional", [])),
         "name": entry["name"],
         "sha256": entry["sha256"].lower(),
         "url": f"https://github.com/astral-sh/python-build-standalone/releases/download/{tag}/{quote(entry['name'])}",
@@ -346,21 +349,24 @@ RUNTIME_FORBIDDEN = (".env", ".env.*", ".venv*", ".sbom-tools*", ".git", "*.log"
                      ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache")
 
 
-def runtime_tree_problems(python_dir: pathlib.Path, plat: str | None = None) -> list:
+def runtime_tree_problems(python_dir: pathlib.Path, plat: str | None = None, pin: dict | None = None) -> list:
     """List what does not belong in an extracted runtime folder.
 
     Two rules. Nothing named in RUNTIME_FORBIDDEN may be anywhere under python/ (a package's own
     .gitignore is fine, a .env or .venv is not). The entries at the top of python/ must be exactly
-    those of the pinned archive (top_level in python-runtime.lock.json), so a stray file or folder
-    next to the interpreter is refused.
+    those of the pinned archive (top_level in python-runtime.lock.json). A stray entry is refused,
+    and so is a missing one, unless the lock lists it in top_level_optional.
     """
     import fnmatch
     plat = plat or get_platform()[0]
     problems = []
-    allowed = set(load_runtime_pin(plat)["top_level"])
-    for item in sorted(python_dir.iterdir()):
-        if item.name not in allowed:
-            problems.append(f"python/{item.name} is not in the pinned runtime layout")
+    pin = pin or load_runtime_pin(plat)
+    allowed = set(pin["top_level"])
+    present = {item.name for item in python_dir.iterdir()}
+    for name in sorted(present - allowed):
+        problems.append(f"python/{name} is not in the pinned runtime layout")
+    for name in sorted(allowed - present - set(pin.get("top_level_optional", []))):
+        problems.append(f"python/{name} is required by the pinned runtime layout and is missing")
     for path in python_dir.rglob("*"):
         if any(fnmatch.fnmatch(path.name, pat) for pat in RUNTIME_FORBIDDEN):
             problems.append(str(path.relative_to(python_dir.parent)).replace("\\", "/"))

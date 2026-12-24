@@ -239,6 +239,40 @@ class TestBootstrap(unittest.TestCase):
                 planted.unlink()
         bootstrap.assert_clean_tree(root)
 
+    def test_runtime_layout_requires_every_listed_entry(self):
+        root = self.tmp_path / "missing"
+        python_dir = self.make_full_runtime(root)
+        pin = bootstrap.load_runtime_pin(self.PLAT)
+        victim = next(n for n in pin["top_level"] if "." not in n)  # a folder, such as share or Scripts
+        (python_dir / victim).rmdir()
+        problems = bootstrap.runtime_tree_problems(python_dir, self.PLAT)
+        self.assertTrue(any(victim in p and "missing" in p for p in problems), problems)
+        with self.assertRaises(SystemExit):
+            bootstrap.assert_clean_tree(root)
+
+    def test_runtime_layout_allows_a_listed_optional_entry_to_be_absent(self):
+        root = self.tmp_path / "optional"
+        python_dir = self.make_full_runtime(root)
+        pin = bootstrap.load_runtime_pin(self.PLAT)
+        victim = next(n for n in pin["top_level"] if "." not in n)
+        (python_dir / victim).rmdir()
+        self.assertTrue(bootstrap.runtime_tree_problems(python_dir, self.PLAT, pin))
+        pin = dict(pin, top_level_optional=[victim])
+        self.assertEqual(bootstrap.runtime_tree_problems(python_dir, self.PLAT, pin), [])
+
+    def test_runtime_layout_still_rejects_an_extra_entry_when_others_are_optional(self):
+        root = self.tmp_path / "extra"
+        python_dir = self.make_full_runtime(root)
+        pin = dict(bootstrap.load_runtime_pin(self.PLAT), top_level_optional=list(bootstrap.load_runtime_pin(self.PLAT)["top_level"]))
+        (python_dir / "stray").mkdir()
+        problems = bootstrap.runtime_tree_problems(python_dir, self.PLAT, pin)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("stray", problems[0])
+
+    def test_the_pinned_layout_has_no_optional_entries_today(self):
+        for plat in ("windows", "linux"):
+            self.assertEqual(bootstrap.load_runtime_pin(plat)["top_level_optional"], [])
+
     def write_inventories(self, root, with_dbm_listed):
         import json
         sbom_dir = root / "sbom"
