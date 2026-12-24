@@ -53,3 +53,4 @@ nav:
   - Reference:
       - Overview: reference/index.md
       - Python API: reference/python-api.md
+  - Licences and SBOM: licences-and-sbom.md

@@ -69,44 +69,81 @@ def get_file_sha256(p):
     return sha256.hexdigest()
 
 
-def parse_cpython_asset_version(asset_name: str) -> Optional[Tuple[int, int, int]]:
-    """Return a stable CPython version tuple from an asset name.
+RUNTIME_LOCK = __here__ / "python-runtime.lock.json"
 
-    Pre-release assets such as alpha, beta, and release candidate builds are
-    rejected by returning ``None``.
+
+def load_runtime_pin(plat: str, lock_path: pathlib.Path = RUNTIME_LOCK) -> dict:
+    """Return {"release_tag", "name", "sha256", "url"} for a platform from the runtime lock."""
+    import json
+    from urllib.parse import quote
+
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    entry = lock["files"].get(plat)
+    if not entry:
+        raise RuntimeError(f"No pinned Python runtime for platform {plat!r} in {lock_path.name}")
+    tag = lock["release_tag"]
+    return {
+        "release_tag": tag,
+        "top_level": list(entry.get("top_level", [])),
+        # Entries of top_level that the pinned archive may lack. Empty today: every entry was read
+        # from the pinned archive itself, so all are required. Add a name here only with a reason.
+        "top_level_optional": list(entry.get("top_level_optional", [])),
+        "name": entry["name"],
+        "sha256": entry["sha256"].lower(),
+        "url": f"https://github.com/astral-sh/python-build-standalone/releases/download/{tag}/{quote(entry['name'])}",
+    }
+
+
+def verify_sha256(path: pathlib.Path, expected: str) -> None:
+    """Exit the build when the file hash differs from the pinned one. The bad file is deleted."""
+    actual = get_file_sha256(path)
+    if actual.lower() != expected.lower():
+        path.unlink(missing_ok=True)
+        logging.error(f"Checksum mismatch for {path.name}: pinned {expected}, got {actual}")
+        sys.exit(1)
+
+
+def runtime_python_exe(python_dir: pathlib.Path) -> pathlib.Path:
+    """Path of the interpreter inside an extracted runtime (python.exe on Windows, bin/python3 elsewhere)."""
+    return python_dir / ("python.exe" if os.name == "nt" else "bin/python3")
+
+
+def require_runtime_tree(python_dir: pathlib.Path) -> None:
+    """Exit the build when the runtime tree is missing or has no interpreter."""
+    if not python_dir.is_dir() or not runtime_python_exe(python_dir).is_file():
+        logging.error(f"No Python runtime at {python_dir} (interpreter {runtime_python_exe(python_dir).name} not found)")
+        sys.exit(1)
+
+
+def strip_dbm(python_dir: pathlib.Path) -> list:
+    """Remove the _dbm extension module from a Linux runtime and return what was removed.
+
+    python-build-standalone links Berkeley DB (Sleepycat licence, clause 3) into _dbm.
+    A closed build must not ship it. Delve imports neither dbm nor shelve. Windows
+    runtimes have no _dbm. libdb is linked statically, so there is no separate file.
+    Fails the build when the runtime tree is missing, so a wrong path cannot pass as "stripped".
     """
-    match = re.search(
-        r'cpython-(?P<version>\d+\.\d+\.\d+)(?P<suffix>[A-Za-z]+\d+)?(?=[^0-9A-Za-z]|$)',
-        asset_name,
-    )
-    if not match or match.group('suffix'):
-        return None
-    return tuple(int(part) for part in match.group('version').split('.'))
+    require_runtime_tree(python_dir)
+    removed = []
+    for path in sorted(python_dir.glob("lib/python3*/lib-dynload/_dbm*")):
+        path.unlink()
+        removed.append(path)
+    return removed
 
 
-def select_python_release_asset(
-    release_names: Sequence[str],
-    platform_tag: str,
-    architecture: str = 'x86_64',
-) -> Optional[str]:
-    """Select the newest stable standalone CPython asset for a platform."""
-    matching_assets = [
-        name for name in release_names
-        if 'install_only_stripped' in name
-        and platform_tag in name
-        and architecture in name
-        and 'freethreaded' not in name
-    ]
-    stable_assets = [
-        (name, version)
-        for name in matching_assets
-        for version in [parse_cpython_asset_version(name)]
-        if version is not None
-    ]
-    stable_assets.sort(key=lambda item: item[1], reverse=True)
-    if not stable_assets:
-        return None
-    return stable_assets[0][0]
+def runtime_has_dbm(python_dir: pathlib.Path) -> bool:
+    """True when an _dbm extension module is in the runtime tree (it is not stripped)."""
+    return any(python_dir.rglob("_dbm*"))
+
+
+def verify_dbm_gone(python_dir: pathlib.Path) -> None:
+    """Exit the build if any _dbm extension module is still in the runtime."""
+    require_runtime_tree(python_dir)
+    left = list(python_dir.rglob("_dbm*"))
+    if left:
+        logging.error(f"_dbm is still in the runtime: {[str(p) for p in left]}")
+        sys.exit(1)
+
 
 # --- Subcommand Implementations ---
 def clean(args):
@@ -121,11 +158,10 @@ def clean(args):
             "*.log",
             "build.log",
             "node_modules",
-            "package-lock.json"
         ]
     else:
         if args.node:
-            patterns += ["node_modules", "package-lock.json"]
+            patterns += ["node_modules"]
         if args.python:
             patterns += ["build", "dist", "__pycache__", "*.log", "build.log"]
         if args.static:
@@ -135,6 +171,9 @@ def clean(args):
     logging.info(f"Cleaning patterns: {patterns}")
     for match in rglob_patterns(args.path, patterns):
         if match.name == "bootstrap.log":
+            continue
+        # The pinned SBOM tools are installed before the build and used at its end.
+        if {"sbom-npm", ".sbom-tools", ".sbom-tools-local"} & set(match.parts):
             continue
         if args.dry_run:
             logging.info(f"Dry run: Would remove {match}")
@@ -148,79 +187,28 @@ def clean(args):
 
 
 def download_python(args):
-    """Download the latest non-rc Python standalone for the current platform."""
+    """Download the pinned python-build-standalone runtime (python-runtime.lock.json) and verify its SHA-256."""
 
-    plat, plat_str = get_platform()
+    plat, _ = get_platform()
     target_dir = args.target_dir.resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
+    pin = load_runtime_pin(plat)
     if args.dry_run:
         logging.info(
-            "Dry run: Would download the latest stable Python standalone "
-            f"release and SHA256SUMS to {target_dir}"
+            f"Dry run: Would download pinned {pin['name']} (release {pin['release_tag']}, "
+            f"SHA-256 {pin['sha256']}) to {target_dir}"
         )
         return
 
     import requests
 
-    latest_release_url = "https://raw.githubusercontent.com/astral-sh/python-build-standalone/latest-release/latest-release.json"
-    logging.debug(f"Fetching latest release tag from: {latest_release_url}")
-    tag = requests.get(latest_release_url).json()["tag"]
-    logging.debug(f"Latest release tag: {tag}")
-    github_api_url = f"https://api.github.com/repos/astral-sh/python-build-standalone/releases/tags/{tag}"
-    logging.debug(f"Fetching release assets from: {github_api_url}")
-    headers = {
-        'X-GitHub-Api-Version': '2022-11-28',
-        'Accept': 'application/vnd.github+json'
-    }
-    assets = requests.get(github_api_url, headers=headers).json()["assets"]
-    release_names = [a["name"] for a in assets]
-    logging.debug(f"Release asset names: {release_names}")
-    release_file = select_python_release_asset(release_names, plat_str)
-    logging.debug(f"Selected stable release asset: {release_file}")
-    if not release_file:
-        logging.error(f"No suitable release found for platform: {plat}")
-        sys.exit(1)
-    hash_file = "SHA256SUMS"
-    def asset_url(name):
-        for a in assets:
-            if a["name"] == name:
-                return a["url"]
-        return None
-    hash_file_url = asset_url(hash_file)
-    release_file_url = asset_url(release_file)
-    logging.debug(f"Release file URL: {release_file_url}")
-    logging.debug(f"Hash file URL: {hash_file_url}")
-    asset_headers = {
-        'X-GitHub-Api-Version': '2022-11-28',
-        'Accept': 'application/octet-stream'
-    }
-    hash_file_path = target_dir.joinpath(hash_file)
-    release_file_path = target_dir.joinpath(release_file)
-    logging.debug(f"Local hash file path: {hash_file_path}")
-    logging.debug(f"Local release file path: {release_file_path}")
-    with open(hash_file_path, "wb") as fp:
-        fp.write(requests.get(hash_file_url, headers=asset_headers).content)
-    with open(release_file_path, "wb") as fp:
-        fp.write(requests.get(release_file_url, headers=asset_headers).content)
-    logging.info(f"Downloaded {release_file} and {hash_file} to {target_dir}")
-
-    # Checksum verification
-
-    hash_hex = None
-    for line in hash_file_path.read_text().splitlines():
-        if release_file in line:
-            hash_hex = line.split()[0]
-            break
-    if not hash_hex:
-        logging.error(f"Could not find hash for {release_file} in {hash_file}")
-        sys.exit(1)
-    actual_hash = get_file_sha256(release_file_path)
-    logging.debug(f"Expected hash: {hash_hex}")
-    logging.debug(f"Actual hash:   {actual_hash}")
-    if hash_hex != actual_hash:
-        logging.error(f"Checksum mismatch for {release_file}: expected {hash_hex}, got {actual_hash}")
-        sys.exit(1)
-    logging.info(f"Checksum verified for {release_file}")
+    release_file_path = target_dir / pin["name"]
+    logging.debug(f"Downloading {pin['url']}")
+    response = requests.get(pin["url"])
+    response.raise_for_status()
+    release_file_path.write_bytes(response.content)
+    verify_sha256(release_file_path, pin["sha256"])
+    logging.info(f"Downloaded {pin['name']} to {target_dir}; SHA-256 matches the pin")
 
 
 def extract_python(args):
@@ -233,23 +221,36 @@ def extract_python(args):
     logging.debug(f"Assemble directory: {assemble_dir}")
     assemble_dir.mkdir(parents=True, exist_ok=True)
     logging.debug(f"Ensuring assemble directory exists: {assemble_dir}")
-    # Find the downloaded tar.gz
-    tarballs = list(downloads_dir.glob("cpython*install_only_stripped*tar.gz"))
-    if not tarballs:
-        logging.error(f"No Python tarball found in {downloads_dir}")
+    # Only the pinned archive is accepted, whatever put it here. Name and SHA-256 are
+    # checked again now, so a file that was already in the folder cannot slip through.
+    pin = load_runtime_pin(plat)
+    tarball = downloads_dir / pin["name"]
+    if not tarball.is_file():
+        logging.error(f"Pinned Python archive {pin['name']} not found in {downloads_dir}")
         sys.exit(1)
-    tarball = tarballs[0]
     if args.dry_run:
-        logging.info(f"Dry run: Would extract {tarball} to {assemble_dir}")
+        logging.info(f"Dry run: Would verify SHA-256 and extract {tarball} to {assemble_dir}")
         return
+    verify_sha256(tarball, pin["sha256"])
     shutil.unpack_archive(str(tarball), str(assemble_dir))
     logging.info(f"Extracted {tarball} to {assemble_dir}")
 
 
+def strip_dbm_step(args):
+    """Subcommand: remove _dbm from the extracted runtime and prove it is gone (closed builds)."""
+    python_dir = args.assemble_dir.resolve() / "python"
+    if args.dry_run:
+        logging.info(f"Dry run: Would remove _dbm from {python_dir} and verify")
+        return
+    removed = strip_dbm(python_dir)
+    verify_dbm_gone(python_dir)
+    logging.info(f"Stripped _dbm: removed {[p.name for p in removed] or 'nothing (no _dbm in this runtime)'}")
+
+
 def run_pip_install(args):
-    """Run pip install -r requirements.txt using the downloaded Python."""
+    """Run pip install -r requirements.lock.txt (pinned versions) using the downloaded Python."""
     python_exe = args.python_executable or (args.assemble_dir / ("bin/python3" if os.name != "nt" else "python.exe"))
-    requirements = args.requirements or "requirements.txt"
+    requirements = args.requirements or "requirements.lock.txt"
     cmd = [str(python_exe), "-m", "pip", "install", "-r", str(requirements)]
     if args.dry_run:
         logging.info(f"Dry run: Would run: {' '.join(cmd)}")
@@ -261,12 +262,12 @@ def run_pip_install(args):
 
 
 def run_npm_install(args):
-    """Run npm install in the specified directory."""
+    """Run npm ci (exact versions from package-lock.json) in the specified directory."""
     npm_exe = args.npm_executable or "npm"
     logging.debug(f"Using npm executable: {npm_exe}")
     cwd = args.directory or __here__
     logging.debug(f"Using working directory: {cwd}")
-    cmd = f"{npm_exe} install --fetch-retries=5"
+    cmd = f"{npm_exe} ci --fetch-retries=5"
     logging.debug(f"Running command: {cmd} in {cwd}")
     if args.dry_run:
         logging.info(f"Dry run: Would run: {cmd} in {cwd}")
@@ -274,7 +275,7 @@ def run_npm_install(args):
     result = subprocess.run(cmd, cwd=str(cwd), shell=True)
     logging.debug(f"Command output: {result.stdout}")
     if result.returncode != 0:
-        logging.error(f"npm install failed with exit code {result.returncode}")
+        logging.error(f"npm ci failed with exit code {result.returncode}")
         sys.exit(result.returncode)
 
 
@@ -310,49 +311,120 @@ def collectstatic(args):
         sys.exit(result.returncode)
 
 
+# What a release archive may contain from the source tree. Everything else in the
+# tree (.env, .sbom-tools, .venv, local data, editor files, new top-level files) is
+# left out. To ship something new, add it here.
+STAGE_DIRS = (
+    "delve", "docs", "docs_overrides", "events", "frontend", "release-notes", "sbom",
+    "static", "staticfiles", "templates", "tools", "users", "utilities",
+)
+STAGE_FILES = (
+    "LICENSE", "MILESTONES.md", "PROJECT_STATUS.md", "README.md", "THIRD_PARTY_NOTICES.md",
+    "bootstrap.py", "docker-compose.yaml", "Dockerfile", "manage.py", "mkdocs.yml",
+    "package.json", "pyproject.toml", "python-runtime.lock.json", "requirements.txt",
+    "requirements.lock.txt", "requirements-docs.txt", "service.py", "test-bootstrap.py",
+    "webpack.config.js", ".env.example",
+)
+STAGE_EMPTY_DIRS = ("log", "uploads")  # runtime folders, created empty: local contents never ship
+# Skipped inside the allowed folders as well.
+STAGE_IGNORE = ("node_modules", "__pycache__", "*.log", "*.pyc", ".env", ".env.*", ".sbom-tools*", ".venv*", ".git")
+STAGE_KEEP = {".env.example"}
+# A finished tree must not hold any of these, in any folder.
+FORBIDDEN_IN_ARCHIVE = (".env", ".env.*", ".sbom-tools*", ".venv*", ".git")
+
+
+def _stage_ignore(directory, names):
+    import fnmatch
+    skip = set()
+    for name in names:
+        if name in STAGE_KEEP:
+            continue
+        if any(fnmatch.fnmatch(name, pat) for pat in STAGE_IGNORE):
+            skip.add(name)
+    return skip
+
+
+# Names that must never be inside the runtime folder (python/) of an archive.
+RUNTIME_FORBIDDEN = (".env", ".env.*", ".venv*", ".sbom-tools*", ".git", "*.log", "*.sqlite3",
+                     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache")
+
+
+def runtime_tree_problems(python_dir: pathlib.Path, plat: str | None = None, pin: dict | None = None) -> list:
+    """List what does not belong in an extracted runtime folder.
+
+    Two rules. Nothing named in RUNTIME_FORBIDDEN may be anywhere under python/ (a package's own
+    .gitignore is fine, a .env or .venv is not). The entries at the top of python/ must be exactly
+    those of the pinned archive (top_level in python-runtime.lock.json). A stray entry is refused,
+    and so is a missing one, unless the lock lists it in top_level_optional.
+    """
+    import fnmatch
+    plat = plat or get_platform()[0]
+    problems = []
+    pin = pin or load_runtime_pin(plat)
+    allowed = set(pin["top_level"])
+    present = {item.name for item in python_dir.iterdir()}
+    for name in sorted(present - allowed):
+        problems.append(f"python/{name} is not in the pinned runtime layout")
+    for name in sorted(allowed - present - set(pin.get("top_level_optional", []))):
+        problems.append(f"python/{name} is required by the pinned runtime layout and is missing")
+    for path in python_dir.rglob("*"):
+        if any(fnmatch.fnmatch(path.name, pat) for pat in RUNTIME_FORBIDDEN):
+            problems.append(str(path.relative_to(python_dir.parent)).replace("\\", "/"))
+    return problems
+
+
+def assert_clean_tree(root: pathlib.Path, plat: str | None = None) -> None:
+    """Exit the build when a secret, build environment or stray file is anywhere in the archive tree.
+
+    The runtime folder python/ is checked by its own rules (runtime_tree_problems): it is no longer skipped.
+    """
+    import fnmatch
+    bad = []
+    for path in root.rglob("*"):
+        rel = str(path.relative_to(root)).replace("\\", "/")
+        if rel == "python" or rel.startswith("python/"):
+            continue
+        if path.name in STAGE_KEEP:
+            continue
+        if any(fnmatch.fnmatch(path.name, pat) for pat in FORBIDDEN_IN_ARCHIVE):
+            bad.append(rel)
+    python_dir = root / "python"
+    if python_dir.is_dir():
+        bad += runtime_tree_problems(python_dir, plat)
+    if bad:
+        logging.error(f"Forbidden or unexpected files in the archive tree {root}: {bad[:10]}")
+        sys.exit(1)
+
+
 def stage_for_package(args):
-    """Copy code/assets from repo root to assemble dir, excluding build artifacts and sensitive files. Optionally rename settings.py and urls.py."""
+    """Copy an explicit allow-list of paths from the repo root to the assemble dir. Optionally rename settings.py and urls.py."""
     src_root = args.src_root.resolve()
     dest_root = args.dest_root.resolve()
-    exclude_dirs = {"dist", "build", ".venv", ".git", ".github", "__pycache__", "node_modules"}
-    exclude_files = {"package-lock.json", ".gitignore"}
-    exclude_patterns = ["*.log"]
-
-    def should_exclude(path: pathlib.Path):
-        # Exclude directories
-        parts = set(path.parts)
-        if parts & exclude_dirs:
-            return True
-        # Exclude files by name
-        if path.name in exclude_files:
-            return True
-        # Exclude log files in log/
-        if path.parent.name == "log" and path.suffix == ".log":
-            return True
-        # Exclude by pattern
-        for pat in exclude_patterns:
-            if path.match(pat):
-                return True
-        return False
-
-    for item in src_root.iterdir():
-        logging.debug(f"Considering copying {item}")
-        if should_exclude(item):
-            logging.info(f"Excluding {item}")
-            continue
-        dest = dest_root / item.name
+    dest_root.mkdir(parents=True, exist_ok=True)
+    for item in sorted(src_root.iterdir()):
+        if item.name not in STAGE_DIRS + STAGE_FILES + STAGE_EMPTY_DIRS:
+            logging.info(f"Not staged (not on the allow-list): {item.name}")
+    for name in STAGE_DIRS:
+        item = src_root / name
+        if item.is_dir():
+            if args.dry_run:
+                logging.info(f"Dry run: Would copy directory {item} to {dest_root / name}")
+            else:
+                logging.info(f"Copying directory {item} to {dest_root / name}")
+                shutil.copytree(item, dest_root / name, dirs_exist_ok=True, ignore=_stage_ignore)
+    for name in STAGE_FILES:
+        item = src_root / name
+        if item.is_file():
+            if args.dry_run:
+                logging.info(f"Dry run: Would copy file {item} to {dest_root / name}")
+            else:
+                logging.info(f"Copying file {item} to {dest_root / name}")
+                shutil.copy2(item, dest_root / name)
+    for name in STAGE_EMPTY_DIRS:
         if args.dry_run:
-            if item.is_dir():
-                logging.info(f"Dry run: Would copy directory {item} to {dest}")
-            elif item.is_file():
-                logging.info(f"Dry run: Would copy file {item} to {dest}")
+            logging.info(f"Dry run: Would create empty directory {dest_root / name}")
         else:
-            if item.is_dir():
-                logging.info(f"Copying directory {item} to {dest}")
-                shutil.copytree(item, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*exclude_dirs, *exclude_files, *exclude_patterns))
-            elif item.is_file():
-                logging.info(f"Copying file {item} to {dest}")
-                shutil.copy2(item, dest)
+            (dest_root / name).mkdir(exist_ok=True)
 
     # Optionally rename settings.py and urls.py
     if args.rename_settings:
@@ -392,6 +464,8 @@ def package(args):
     if args.dry_run:
         logging.info(f"Dry run: Would create zip {zip_name} from {assemble_dir}, excluding {exclude_patterns}")
         return
+    assert_clean_tree(assemble_dir)
+    assert_inventories_match(assemble_dir)
     shutil.make_archive(
         str(zip_name).replace('.zip',''),
         'zip',
@@ -410,6 +484,11 @@ def package(args):
             raise ValueError(f"Unexpected file type for python directory: {python_dir}")
         logging.info(f"Deleted python directory: {python_dir}")
 
+    if use_update_sbom(assemble_dir, dist_dir):
+        logging.info("Update archive: sbom/ and THIRD_PARTY_NOTICES.md now list only what it contains")
+    assert_clean_tree(assemble_dir)
+    assert_inventories_match(assemble_dir)
+
     # Create second package filename (without python version)
     zip_name_no_python = args.output or (dist_dir / f"DELVE_v{DELVE_VERSION}_{plat}_update.zip")
     shutil.make_archive(
@@ -422,9 +501,144 @@ def package(args):
     logging.info(f"Created package without python: {zip_name_no_python}")
 
 
+def build_sbom(args):
+    """Check licences, then build the SBOMs and notices from what the archives really contain.
+
+    Two SBOMs go to dist/sbom/: the full one (runtime and everything) and the update one
+    (no python/ folder, so no runtime and no Python packages). The full SBOM and its notices go into
+    the assemble dir, next to LICENSE. package() swaps in the update pair for the update zip.
+    The Berkeley DB entry is dropped exactly when no _dbm module is left in the runtime.
+    """
+    plat, _ = get_platform()
+    assemble_dir = args.assemble_dir.resolve()
+    python_dir = assemble_dir / "python"
+    python_exe = runtime_python_exe(python_dir)
+    sbom_dir = args.dist_dir.resolve() / "sbom"
+    full = sbom_dir / f"delve-{DELVE_VERSION}-{plat}.cdx.json"
+    update = sbom_dir / f"delve-{DELVE_VERSION}-{plat}-update.cdx.json"
+    notices_full = sbom_dir / "_notices-full.md"
+    notices_update = sbom_dir / "_notices-update.md"
+    sbom_py = [sys.executable, str(__here__ / "tools" / "sbom.py")]
+    check = [str(python_exe), str(__here__ / "tools" / "check_licenses.py"), "--root", str(__here__)]
+    common = ["--platform", plat]
+    if args.dry_run:
+        logging.info(f"Dry run: Would run: {' '.join(check)}")
+        logging.info(f"Dry run: Would build {full.name} and {update.name} and their notices")
+        return
+    require_runtime_tree(python_dir)
+    without = [] if runtime_has_dbm(python_dir) else ["--without", "berkeley-db"]
+    commands = [
+        check,
+        sbom_py + ["build", "--python", str(python_exe), "--cyclonedx-py", str(args.cyclonedx_py), "--out", str(full)] + common + without,
+        sbom_py + ["build", "--no-runtime", "--out", str(update)] + common + without,
+        sbom_py + ["notices", "--sbom", str(full), "--write", "--out", str(notices_full)],
+        sbom_py + ["notices", "--sbom", str(update), "--write", "--out", str(notices_update)],
+    ]
+    for cmd in commands:
+        result = subprocess.run(cmd)
+        if result.returncode != 0:
+            logging.error(f"SBOM step failed with exit code {result.returncode}: {' '.join(cmd)}")
+            sys.exit(result.returncode)
+    dest = assemble_dir / "sbom"
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(full, dest / full.name)
+    shutil.copy2(notices_full, assemble_dir / "THIRD_PARTY_NOTICES.md")
+    if "--without" in without:
+        # The runtime was stripped: the shipped vendored.cdx.json must not list Berkeley DB either.
+        dropped = drop_from_vendored(dest / "vendored.cdx.json", ["berkeley-db"])
+        logging.info(f"Stripped archive: removed {dropped} from the shipped vendored.cdx.json")
+    logging.info(f"SBOM written to {full} and {dest / full.name}; update SBOM {update.name}")
+
+
+def drop_from_vendored(path: pathlib.Path, names) -> list:
+    """Remove the named components from a shipped vendored.cdx.json. Returns the names removed."""
+    import json
+    drop = {n.casefold() for n in names}
+    if not path.is_file():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    kept, removed = [], []
+    for comp in data.get("components", []):
+        (removed if comp.get("name", "").casefold() in drop else kept).append(comp)
+    if removed:
+        data["components"] = kept
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return [c["name"] for c in removed]
+
+
+def inventory_problems(assemble_dir: pathlib.Path) -> list:
+    """Compare the inventories shipped in a tree with what the tree holds.
+
+    Inventories are sbom/*.cdx.json (the SBOMs and the vendored file) and THIRD_PARTY_NOTICES.md.
+    A component is not held when the tree has no python/ folder (every runtime entry, every
+    Python package) or when python/ has no _dbm module (berkeley-db). Any inventory that still
+    lists such a component is a problem.
+    """
+    import json
+    has_python = (assemble_dir / "python").is_dir()
+    has_dbm = has_python and runtime_has_dbm(assemble_dir / "python")
+    vendored = json.loads((__here__ / "sbom" / "vendored.cdx.json").read_text(encoding="utf-8"))
+    absent = set()
+    if not has_dbm:
+        absent.add("berkeley-db")
+    if not has_python:
+        absent |= {c["name"].casefold() for c in vendored["components"]
+                   if any(p.get("name") == "delve:part" and p.get("value") == "runtime" for p in c.get("properties", []))}
+    problems = []
+    for path in sorted((assemble_dir / "sbom").glob("*.cdx.json")):
+        try:
+            comps = json.loads(path.read_text(encoding="utf-8")).get("components", [])
+        except ValueError:
+            problems.append(f"{path.name} is not valid JSON")
+            continue
+        for comp in comps:
+            if comp.get("name", "").casefold() in absent:
+                problems.append(f"sbom/{path.name} lists {comp['name']}, which this archive does not hold")
+            if not has_python and str(comp.get("purl", "")).startswith("pkg:pypi/"):
+                problems.append(f"sbom/{path.name} lists the Python package {comp['name']}, but the archive has no python/")
+    notices = assemble_dir / "THIRD_PARTY_NOTICES.md"
+    if notices.is_file():
+        for line in notices.read_text(encoding="utf-8").splitlines():
+            low = line.casefold()
+            first = low.strip("| ").split(" | ")[0].strip() if line.startswith("| ") else ""
+            for name in absent:
+                if first == name or low.startswith(f"* open: vendored {name}"):
+                    problems.append(f"THIRD_PARTY_NOTICES.md lists {name}, which this archive does not hold")
+    return problems
+
+
+def assert_inventories_match(assemble_dir: pathlib.Path) -> None:
+    """Exit the build when a shipped inventory lists a component the archive does not hold."""
+    problems = inventory_problems(assemble_dir)
+    if problems:
+        logging.error("Shipped inventories do not match the archive: " + "; ".join(problems[:10]))
+        sys.exit(1)
+
+
+def use_update_sbom(assemble_dir: pathlib.Path, dist_dir: pathlib.Path) -> bool:
+    """After python/ is removed: make sbom/ and THIRD_PARTY_NOTICES.md describe the update archive only.
+
+    Does nothing (returns False) when build_sbom did not run. The vendored.cdx.json
+    input is dropped too: it lists the runtime, which this archive does not have.
+    """
+    sbom_dir = dist_dir / "sbom"
+    updates = sorted(sbom_dir.glob("delve-*-update.cdx.json"))
+    notices = sbom_dir / "_notices-update.md"
+    if not updates or not notices.is_file():
+        return False
+    dest = assemble_dir / "sbom"
+    dest.mkdir(parents=True, exist_ok=True)
+    for old in dest.glob("delve-*.cdx.json"):
+        old.unlink()
+    (dest / "vendored.cdx.json").unlink(missing_ok=True)
+    shutil.copy2(updates[0], dest / updates[0].name)
+    shutil.copy2(notices, assemble_dir / "THIRD_PARTY_NOTICES.md")
+    return True
+
+
 # --- Run All Steps ---
 def run_all(args):
-    """Run all steps in order: clean, download_python, extract_python, run_pip_install, run_npm_install, build_frontend, collectstatic, package."""
+    """Run all steps in order: clean, download_python, extract_python, run_pip_install, run_npm_install, build_frontend, collectstatic, stage, sbom, package."""
     logging.info("Starting clean step")
     clean_args = argparse.Namespace(
         all=args.clean_all,
@@ -451,6 +665,10 @@ def run_all(args):
         dry_run=args.dry_run,
     )
     extract_python(extract_args)
+
+    if args.strip_dbm:
+        logging.info("Starting strip _dbm step (closed build)")
+        strip_dbm_step(argparse.Namespace(assemble_dir=args.extract_assemble_dir, dry_run=args.dry_run))
 
     logging.info("Starting pip install step")
     pip_args = argparse.Namespace(
@@ -495,6 +713,15 @@ def run_all(args):
     )
     stage_for_package(stage_args)
 
+    logging.info("Starting SBOM step")
+    sbom_args = argparse.Namespace(
+        assemble_dir=args.package_assemble_dir,
+        dist_dir=args.package_dist_dir,
+        cyclonedx_py=args.sbom_cyclonedx_py,
+        dry_run=args.dry_run,
+    )
+    build_sbom(sbom_args)
+
     logging.info("Starting package step")
     package_args = argparse.Namespace(
         assemble_dir=args.package_assemble_dir,
@@ -533,14 +760,14 @@ def main():
     extract_parser.set_defaults(func=extract_python)
 
     # run_pip_install
-    pip_parser = subparsers.add_parser("run_pip_install", help="Run pip install -r requirements.txt using downloaded Python")
+    pip_parser = subparsers.add_parser("run_pip_install", help="Run pip install -r requirements.lock.txt using downloaded Python")
     pip_parser.add_argument("--python-executable", type=pathlib.Path, help="Python executable to use")
     pip_parser.add_argument("--requirements", type=pathlib.Path, help="Requirements file to use")
     pip_parser.add_argument("--assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble"/"python", help="Where Python is extracted")
     pip_parser.set_defaults(func=run_pip_install)
 
     # run_npm_install
-    npm_parser = subparsers.add_parser("run_npm_install", help="Run npm install in the specified directory")
+    npm_parser = subparsers.add_parser("run_npm_install", help="Run npm ci in the specified directory")
     npm_parser.add_argument("--npm-executable", default="npm", help="npm executable to use")
     npm_parser.add_argument("--directory", type=pathlib.Path, default=__here__, help="Directory to run npm install in")
     npm_parser.set_defaults(func=run_npm_install)
@@ -567,6 +794,18 @@ def main():
     stage_parser.set_defaults(func=stage_for_package)
 
     # package
+    # strip_dbm
+    strip_parser = subparsers.add_parser("strip_dbm", help="Remove _dbm (Berkeley DB) from the extracted Python runtime and verify")
+    strip_parser.add_argument("--assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble", help="Where Python was extracted")
+    strip_parser.set_defaults(func=strip_dbm_step)
+
+    # sbom
+    sbom_parser = subparsers.add_parser("sbom", help="Check licences and build the SBOM from the assembled Python")
+    sbom_parser.add_argument("--assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble", help="Assembled release tree")
+    sbom_parser.add_argument("--dist-dir", type=pathlib.Path, default=__here__/"dist", help="Where dist/sbom goes")
+    sbom_parser.add_argument("--cyclonedx-py", type=pathlib.Path, required=True, help="Path to the pinned cyclonedx-py")
+    sbom_parser.set_defaults(func=build_sbom)
+
     package_parser = subparsers.add_parser("package", help="Create a zip file for deployment")
     package_parser.add_argument("--assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble", help="Directory to package")
     package_parser.add_argument("--dist-dir", type=pathlib.Path, default=__here__/"dist", help="Where to put the zip")
@@ -610,6 +849,9 @@ def main():
     all_parser.add_argument("--package-assemble-dir", type=pathlib.Path, default=__here__/"build"/"assemble", help="Directory to package")
     all_parser.add_argument("--package-dist-dir", type=pathlib.Path, default=__here__/"dist", help="Where to put the zip")
     all_parser.add_argument("--package-output", type=pathlib.Path, help="Output zip file name")
+    all_parser.add_argument("--strip-dbm", action="store_true", help="Closed build: remove the _dbm extension module (Berkeley DB, Sleepycat licence) from the Python runtime and verify")
+    # sbom args
+    all_parser.add_argument("--sbom-cyclonedx-py", type=pathlib.Path, required=True, help="Path to the pinned cyclonedx-py (see docs/licences-and-sbom.md)")
     all_parser.set_defaults(func=run_all)
 
     args = parser.parse_args()

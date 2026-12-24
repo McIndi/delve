@@ -46,7 +46,7 @@ source .venv/bin/activate  # On Linux/macOS
 
 ### 3. Install dependencies
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.lock.txt
 ```
 
 
@@ -57,7 +57,7 @@ python manage.py migrate
 
 ### 5. Install frontend dependencies and build assets
 ```bash
-npm install
+npm ci
 npx webpack --config webpack.config.js
 ```
 
@@ -91,13 +91,15 @@ python utilities/cli/tail-files.py /var/log/*.log
 > **Defaults:** Delve ships with Whitenoise + CherryPy by default to keep air-gapped/offline use simple. Swap components as desired.
 ## Dependency Management
 
-All Python runtime dependencies are managed via a single, pinned `requirements.txt` at the repository root. Do not add runtime dependencies to `pyproject.toml` or use `pip install .` or `pip install -e .`. For local development, Docker, and ZIP/air-gapped workflows, always install with:
+Python runtime dependencies are declared as ranges in `requirements.txt` at the repository root and pinned to exact versions in `requirements.lock.txt`. Do not add runtime dependencies to `pyproject.toml` or use `pip install .` or `pip install -e .`. For local development, Docker, and ZIP/air-gapped workflows, always install the lock:
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.lock.txt
 ```
 
-If you need to update dependencies, edit `requirements.txt` directly.
+npm packages are pinned in `package-lock.json`; install them with `npm ci`.
+
+To update dependencies, change the range in `requirements.txt`, then regenerate the lock as described in `docs/licences-and-sbom.md`.
 
 
 ## Database Creation in Docker Compose
