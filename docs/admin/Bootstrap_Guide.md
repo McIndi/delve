@@ -2,6 +2,8 @@
 
 The `bootstrap.py` script automates building and packaging Delve. Each step is a standalone subcommand so you can run parts individually or compose your own pipeline. A `--dry-run` flag is available on every command to show actions without making changes.
 
+Bootstrap runs every command from an argument list, never through a shell. Each command has a time limit (1 minute to 30 minutes). If a command fails or runs out of time, bootstrap stops and prints the step name and the reason.
+
 ## Subcommands
 
 ### `clean`
@@ -29,12 +31,12 @@ python bootstrap.py extract_python \
 ```
 
 ### `run_pip_install`
-Install Python requirements into the assembled Python environment.
+Install the pinned Python packages (`requirements.lock.txt`) into the assembled Python environment.
 
 ```bash
 python bootstrap.py run_pip_install \
     --python-executable build/assemble/python/python3 \
-    --requirements requirements.txt
+    --requirements requirements.lock.txt
 ```
 
 ### `run_npm_install`

@@ -6,7 +6,8 @@ This section covers the system requirements, installation steps, and initial con
 Before installing Delve, ensure your system meets the following requirements:
 
 - **Operating System**: Windows, macOS, or Linux
-- **Python**: Version 3.8 or higher
+- **Python**: Version 3.12 or higher (Django 6.0 needs it)
+- **Django**: Version 6.0 or higher. Delve uses the built-in Content-Security-Policy middleware added in 6.0, so an older Django fails at startup.
 - **Database**: SQLite (default), PostgreSQL, Oracle or MySQL
 - **Disk Space**: Minimum 10 GB of free disk space
 - **Memory**: Minimum 4 GB of RAM

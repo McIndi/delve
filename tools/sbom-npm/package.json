@@ -1,0 +1,9 @@
+{
+  "name": "delve-sbom-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pinned tools used to build the Delve SBOM. Not part of the shipped product.",
+  "devDependencies": {
+    "@cyclonedx/cyclonedx-npm": "7.0.1"
+  }
+}

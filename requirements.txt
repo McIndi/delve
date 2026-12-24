@@ -1,5 +1,5 @@
 requests
-django
+django>=6.0
 djangorestframework
 markdown
 django-debug-toolbar
@@ -22,3 +22,4 @@ uuid_utils
 psycopg2-binary
 mozilla-django-oidc
 pywin32 ; sys_platform == 'win32'
+tempora<5.13  # 5.13.0 ships no licence metadata; 5.12.0 is Apache-2.0 (transitive via cherrypy)

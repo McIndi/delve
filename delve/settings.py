@@ -1,4 +1,4 @@
-# Copyright (C) 2025 All rights reserved.
+# Copyright (c) 2025-2026 McIndi Solutions, LLC
 # This file is part of the Delve project, which is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
 # See the LICENSE file in the root of this repository for details.
 
@@ -141,8 +141,18 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',  # Authentication middleware
     'django.contrib.messages.middleware.MessageMiddleware',  # Messaging middleware
     'django.middleware.clickjacking.XFrameOptionsMiddleware',  # Clickjacking protection middleware
+    'django.middleware.csp.ContentSecurityPolicyMiddleware',  # Content-Security-Policy header
     'whitenoise.middleware.WhiteNoiseMiddleware',  # WhiteNoise middleware for static files
 ]
+
+# Content-Security-Policy: only scripts served from this site may run. Delve pages
+# and the Django admin use no inline script, so a missed escaping bug cannot run script.
+from django.utils.csp import CSP
+SECURE_CSP = {
+    'script-src': [CSP.SELF],
+    'object-src': [CSP.NONE],
+    'base-uri': [CSP.SELF],
+}
 
 if DEBUG:
     INSTALLED_APPS.append('debug_toolbar')  # Debug toolbar for development

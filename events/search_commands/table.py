@@ -1,11 +1,10 @@
-# Copyright (C) 2025 All rights reserved.
+# Copyright (c) 2025-2026 McIndi Solutions, LLC
 # This file is part of the Delve project, which is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
 # See the LICENSE file in the root of this repository for details.
 
 import argparse
 import logging
 import json
-import html
 from typing import Any, Dict, List, Union
 
 from django.db.models.query import QuerySet
@@ -22,13 +21,14 @@ def _pull_fields(event: Dict[str, Any], fields: List[str]) -> Dict[str, Any]:
     return ret
 
 def encode(obj: Any) -> str:
+    """Return the cell as JSON text. Values are returned raw: no HTML escaping
+    here. Whatever shows the table (the explore page) must render cells as text.
+    """
     try:
         obj = cast(obj)
     except:
         pass
 
-    if isinstance(obj, str):
-        return json.dumps(html.escape(obj))
     try:
         return json.dumps(obj)
     except TypeError:
