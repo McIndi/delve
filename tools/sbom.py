@@ -93,9 +93,21 @@ def delve_version() -> str:
     return match.group(1) if match else "unknown"
 
 
-def _run(cmd: list[str], **kw) -> None:
+RUN_TIMEOUT = 1800  # seconds a tool may run before the build stops
+
+
+def _run(cmd: list[str], timeout: int = RUN_TIMEOUT, **kw) -> None:
+    """Run a tool from an argument list (no shell). Stop with a short message on failure or timeout."""
     print("+", " ".join(str(c) for c in cmd), flush=True)
-    subprocess.run([str(c) for c in cmd], check=True, **kw)
+    name = Path(str(cmd[0])).name
+    try:
+        subprocess.run([str(c) for c in cmd], check=True, timeout=timeout, **kw)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{name} timed out after {timeout} seconds")
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(f"{name} failed with exit code {exc.returncode}")
+    except OSError as exc:
+        raise SystemExit(f"{name} could not start: {exc.strerror or type(exc).__name__}")
 
 
 def build(args: argparse.Namespace) -> int:

@@ -346,5 +346,23 @@ class SbomForArchives(unittest.TestCase):
             self.assertIn(sbom.prop(comp, "delve:part"), ("runtime", "app"), comp["name"])
 
 
+class RunHelperTests(unittest.TestCase):
+    def test_timeout_gives_short_message(self):
+        with self.assertRaises(SystemExit) as ctx:
+            sbom._run([sys.executable, "-c", "import time; time.sleep(30)"], timeout=1)
+        self.assertIn("timed out after 1 seconds", str(ctx.exception))
+
+    def test_failure_gives_short_message(self):
+        with self.assertRaises(SystemExit) as ctx:
+            sbom._run([sys.executable, "-c", "import sys; sys.exit(4)", "--token=SECRET123"])
+        self.assertIn("exit code 4", str(ctx.exception))
+        self.assertNotIn("SECRET123", str(ctx.exception))
+
+    def test_no_shell_in_tools(self):
+        for path in Path(__file__).parent.glob("*.py"):
+            if not path.name.startswith("test_"):
+                self.assertNotIn("shell=True", path.read_text(encoding="utf-8"), path.name)
+
+
 if __name__ == "__main__":
     unittest.main()

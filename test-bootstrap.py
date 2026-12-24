@@ -463,5 +463,43 @@ class TestBootstrap(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertTrue("Dry run" in result.stdout or result.stderr)
 
+
+class TestSubprocessSafety(unittest.TestCase):
+    ROOT = pathlib.Path(__file__).parent
+
+    def test_no_shell_true_in_bootstrap_and_tools(self):
+        for path in [self.ROOT / "bootstrap.py", *sorted((self.ROOT / "tools").glob("*.py"))]:
+            if path.name.startswith("test_"):
+                continue
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("shell=True", text, path.name)
+            self.assertNotIn("os.system", text, path.name)
+
+    def test_timeout_stops_with_clear_message(self):
+        cmd = [sys.executable, "-c", "import time; time.sleep(30)"]
+        with self.assertLogs(level="ERROR") as logs, self.assertRaises(SystemExit) as ctx:
+            bootstrap.run_checked(cmd, "slow step", timeout=1)
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertIn("slow step timed out after 1 seconds", logs.output[0])
+
+    def test_failing_command_stops_without_printing_secrets(self):
+        cmd = [sys.executable, "-c", "import sys; sys.exit(3)", "--token=SECRET123"]
+        with self.assertLogs(level="ERROR") as logs, self.assertRaises(SystemExit) as ctx:
+            bootstrap.run_checked(cmd, "bad step")
+        self.assertEqual(ctx.exception.code, 3)
+        self.assertIn("bad step failed with exit code 3", logs.output[0])
+        self.assertNotIn("SECRET123", "".join(logs.output))
+
+    def test_missing_program_stops(self):
+        with self.assertLogs(level="ERROR"), self.assertRaises(SystemExit):
+            bootstrap.run_checked(["no-such-program-xyz"], "missing step")
+        with self.assertLogs(level="ERROR"), self.assertRaises(SystemExit):
+            bootstrap.find_program("no-such-program-xyz")
+
+    def test_success_returns_result(self):
+        result = bootstrap.run_checked([sys.executable, "-c", "print('hi')"], "ok step", capture=True)
+        self.assertEqual(result.stdout.strip(), "hi")
+
+
 if __name__ == "__main__":
     unittest.main()
