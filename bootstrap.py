@@ -19,6 +19,45 @@ from delve import __version__ as DELVE_VERSION
 __here__ = pathlib.Path(__file__).parent.resolve()
 
 
+# Seconds a child command may run before the bootstrap stops it.
+TIMEOUT_QUICK = 60
+TIMEOUT_STEP = 600
+TIMEOUT_LONG = 1800
+
+
+def run_checked(cmd, label, timeout=TIMEOUT_STEP, cwd=None, capture=False):
+    """Run cmd (an argument list, never a shell string) and stop the bootstrap if it fails.
+
+    A non-zero exit, a timeout or a missing program ends the run with one short
+    message: the step label and the reason. The command line and the environment
+    are not printed by this function.
+    """
+    try:
+        result = subprocess.run(
+            [str(c) for c in cmd], cwd=None if cwd is None else str(cwd),
+            timeout=timeout, capture_output=capture, text=capture,
+        )
+    except subprocess.TimeoutExpired:
+        logging.error(f"{label} timed out after {timeout} seconds")
+        sys.exit(1)
+    except OSError as exc:
+        logging.error(f"{label} could not start: {exc.strerror or type(exc).__name__}")
+        sys.exit(1)
+    if result.returncode != 0:
+        logging.error(f"{label} failed with exit code {result.returncode}")
+        sys.exit(result.returncode or 1)
+    return result
+
+
+def find_program(name):
+    """Resolve a program name to a full path, so it runs without a shell (npm is npm.cmd on Windows)."""
+    found = shutil.which(str(name))
+    if found is None:
+        logging.error(f"Program not found: {name}")
+        sys.exit(1)
+    return found
+
+
 # --- Utility Functions ---
 def setup_logging(log_level, log_file=None):
     """
@@ -255,10 +294,7 @@ def run_pip_install(args):
     if args.dry_run:
         logging.info(f"Dry run: Would run: {' '.join(cmd)}")
         return
-    result = subprocess.run(cmd)
-    if result.returncode != 0:
-        logging.error(f"pip install failed with exit code {result.returncode}")
-        sys.exit(result.returncode)
+    run_checked(cmd, "pip install", TIMEOUT_LONG)
 
 
 def run_npm_install(args):
@@ -267,16 +303,13 @@ def run_npm_install(args):
     logging.debug(f"Using npm executable: {npm_exe}")
     cwd = args.directory or __here__
     logging.debug(f"Using working directory: {cwd}")
-    cmd = f"{npm_exe} ci --fetch-retries=5"
-    logging.debug(f"Running command: {cmd} in {cwd}")
+    cmd = [str(npm_exe), "ci", "--fetch-retries=5"]
+    logging.debug(f"Running command: {' '.join(cmd)} in {cwd}")
     if args.dry_run:
-        logging.info(f"Dry run: Would run: {cmd} in {cwd}")
+        logging.info(f"Dry run: Would run: {' '.join(cmd)} in {cwd}")
         return
-    result = subprocess.run(cmd, cwd=str(cwd), shell=True)
-    logging.debug(f"Command output: {result.stdout}")
-    if result.returncode != 0:
-        logging.error(f"npm ci failed with exit code {result.returncode}")
-        sys.exit(result.returncode)
+    cmd[0] = find_program(npm_exe)
+    run_checked(cmd, "npm ci", TIMEOUT_LONG, cwd=cwd)
 
 
 def build_frontend(args):
@@ -285,16 +318,13 @@ def build_frontend(args):
     logging.debug(f"Using npx executable: {npx_exe}")
     config = args.webpack_config or __here__ / "webpack.config.js"
     logging.debug(f"Using webpack config: {config}")
-    cmd = f"{npx_exe} webpack --config {str(config)}"
-    logging.debug(f"Running command: {cmd}")
+    cmd = [str(npx_exe), "webpack", "--config", str(config)]
+    logging.debug(f"Running command: {' '.join(cmd)}")
     if args.dry_run:
-        logging.info(f"Dry run: Would run: {cmd}")
+        logging.info(f"Dry run: Would run: {' '.join(cmd)}")
         return
-    result = subprocess.run(cmd, shell=True)
-    logging.debug(f"Command output: {result.stdout}")
-    if result.returncode != 0:
-        logging.error(f"webpack build failed with exit code {result.returncode}")
-        sys.exit(result.returncode)
+    cmd[0] = find_program(npx_exe)
+    run_checked(cmd, "webpack build", TIMEOUT_LONG)
 
 
 def collectstatic(args):
@@ -305,10 +335,7 @@ def collectstatic(args):
     if args.dry_run:
         logging.info(f"Dry run: Would run: {' '.join(cmd)}")
         return
-    result = subprocess.run(cmd)
-    if result.returncode != 0:
-        logging.error(f"collectstatic failed with exit code {result.returncode}")
-        sys.exit(result.returncode)
+    run_checked(cmd, "collectstatic", TIMEOUT_STEP)
 
 
 # What a release archive may contain from the source tree. Everything else in the
@@ -452,7 +479,8 @@ def package(args):
         packaged_python = packaged_python / "bin" / "python3"
     python_version = "unknown"
     if not args.dry_run:
-        python_version = subprocess.check_output([str(packaged_python), "--version"]).decode().strip().split()[1]
+        version_run = run_checked([packaged_python, "--version"], "Packaged python version check", TIMEOUT_QUICK, capture=True)
+        python_version = (version_run.stdout or version_run.stderr).strip().split()[1]
 
     zip_name = args.output or dist_dir / f"DELVE_v{DELVE_VERSION}_cpython-{python_version}_{plat}.zip"
     exclude_patterns = ["node_modules", ".git", "*.log", "__pycache__", "build", "dist"]
@@ -535,10 +563,7 @@ def build_sbom(args):
         sbom_py + ["notices", "--sbom", str(update), "--write", "--out", str(notices_update)],
     ]
     for cmd in commands:
-        result = subprocess.run(cmd)
-        if result.returncode != 0:
-            logging.error(f"SBOM step failed with exit code {result.returncode}: {' '.join(cmd)}")
-            sys.exit(result.returncode)
+        run_checked(cmd, f"SBOM step ({pathlib.Path(str(cmd[1])).name})", TIMEOUT_LONG)
     dest = assemble_dir / "sbom"
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copy2(full, dest / full.name)
