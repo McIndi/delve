@@ -1,51 +1,121 @@
-version: '3.9'
+# Hardened defaults shared by the Delve services: no extra privileges,
+# no capabilities, read-only root filesystem, and log rotation.
+x-hardened: &hardened
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  read_only: true
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-delve-env: &delve-env
+  DELVE_DATABASE_ENGINE: ${DELVE_DATABASE_ENGINE:?Set DELVE_DATABASE_ENGINE in .env}
+  DELVE_DATABASE_NAME: ${DELVE_DATABASE_NAME:?Set DELVE_DATABASE_NAME in .env}
+  DELVE_DATABASE_USER: ${DELVE_DATABASE_USER:?Set DELVE_DATABASE_USER in .env}
+  DELVE_DATABASE_PASSWORD: ${DELVE_DATABASE_PASSWORD:?Set DELVE_DATABASE_PASSWORD in .env}
+  DELVE_DATABASE_HOST: ${DELVE_DATABASE_HOST:?Set DELVE_DATABASE_HOST in .env}
+  DELVE_DATABASE_PORT: ${DELVE_DATABASE_PORT:?Set DELVE_DATABASE_PORT in .env}
+  DELVE_SECRET_KEY: ${DELVE_SECRET_KEY:?Set DELVE_SECRET_KEY in .env}
 
 services:
   db:
-    image: docker.io/library/postgres:latest
+    <<: *hardened
+    # postgres 17.12 on Debian bookworm. The digest is the pin, the tag is a label.
+    image: docker.io/library/postgres:17.12-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8
+    # Run as the image's postgres user (uid 999) so the entrypoint never needs root.
+    user: "999:999"
     environment:
       POSTGRES_DB: ${DELVE_DATABASE_NAME:?Set DELVE_DATABASE_NAME in .env}
       POSTGRES_USER: ${DELVE_DATABASE_USER:?Set DELVE_DATABASE_USER in .env}
       POSTGRES_PASSWORD: ${DELVE_DATABASE_PASSWORD:?Set DELVE_DATABASE_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    restart: unless-stopped
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql:mode=1777
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 200
 
   web:
+    <<: *hardened
     build: .
+    image: delve:local
     command: python manage.py serve
     env_file:
       - .env
     environment:
-      DELVE_DATABASE_ENGINE: ${DELVE_DATABASE_ENGINE:?Set DELVE_DATABASE_ENGINE in .env}
-      DELVE_DATABASE_NAME: ${DELVE_DATABASE_NAME:?Set DELVE_DATABASE_NAME in .env}
-      DELVE_DATABASE_USER: ${DELVE_DATABASE_USER:?Set DELVE_DATABASE_USER in .env}
-      DELVE_DATABASE_PASSWORD: ${DELVE_DATABASE_PASSWORD:?Set DELVE_DATABASE_PASSWORD in .env}
-      DELVE_DATABASE_HOST: ${DELVE_DATABASE_HOST:?Set DELVE_DATABASE_HOST in .env}
-      DELVE_DATABASE_PORT: ${DELVE_DATABASE_PORT:?Set DELVE_DATABASE_PORT in .env}
-      DELVE_SECRET_KEY: ${DELVE_SECRET_KEY:?Set DELVE_SECRET_KEY in .env}
+      <<: *delve-env
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     ports:
-      - "8000:8000"
-    restart: unless-stopped
+      # Loopback only by default. Set DELVE_PUBLISH_ADDRESS=0.0.0.0 to expose it,
+      # ideally behind a TLS proxy.
+      - "${DELVE_PUBLISH_ADDRESS:-127.0.0.1}:${DELVE_PUBLISH_PORT:-8000}:8000"
+    volumes:
+      - uploads:/app/uploads
+    tmpfs:
+      - /tmp
+      - /app/log:mode=1777
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/accounts/login/', timeout=4)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 300
 
   worker:
-    build: .
+    <<: *hardened
+    image: delve:local
     command: python manage.py qcluster
     env_file:
       - .env
     environment:
-      DELVE_DATABASE_ENGINE: ${DELVE_DATABASE_ENGINE:?Set DELVE_DATABASE_ENGINE in .env}
-      DELVE_DATABASE_NAME: ${DELVE_DATABASE_NAME:?Set DELVE_DATABASE_NAME in .env}
-      DELVE_DATABASE_USER: ${DELVE_DATABASE_USER:?Set DELVE_DATABASE_USER in .env}
-      DELVE_DATABASE_PASSWORD: ${DELVE_DATABASE_PASSWORD:?Set DELVE_DATABASE_PASSWORD in .env}
-      DELVE_DATABASE_HOST: ${DELVE_DATABASE_HOST:?Set DELVE_DATABASE_HOST in .env}
-      DELVE_DATABASE_PORT: ${DELVE_DATABASE_PORT:?Set DELVE_DATABASE_PORT in .env}
-      DELVE_SECRET_KEY: ${DELVE_SECRET_KEY:?Set DELVE_SECRET_KEY in .env}
+      <<: *delve-env
     depends_on:
-      - db
-    restart: unless-stopped
+      db:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    volumes:
+      - uploads:/app/uploads
+    tmpfs:
+      - /tmp
+      - /app/log:mode=1777
+    healthcheck:
+      # No HTTP port and no procps in the image: look for the qcluster process in /proc.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import glob,sys; sys.exit(0 if any(b'qcluster' in open(p,'rb').read() for p in glob.glob('/proc/[0-9]*/cmdline')) else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 300
 
 volumes:
   postgres_data:
+  uploads:
