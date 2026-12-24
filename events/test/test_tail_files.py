@@ -51,8 +51,8 @@ class FakeSession:
 
 def entries(filename='/log/a.log', generation=0):
     return [
-        ({'text': 'one\n'}, filename, generation, 4),
-        ({'text': 'two\n'}, filename, generation, 8),
+        ({'text': 'one\n'}, filename, generation, 4, 'w4'),
+        ({'text': 'two\n'}, filename, generation, 8, 'w8'),
     ]
 
 
@@ -105,7 +105,7 @@ class CheckpointTests(unittest.TestCase):
         )
         # No ack existed during either post, so a crash mid-retry saves nothing.
         self.assertEqual(session.acks_seen_during_posts, [0, 0])
-        self.assertEqual(acks.get_nowait(), ('/log/a.log', 0, 8))
+        self.assertEqual(acks.get_nowait(), ('/log/a.log', 0, 8, 'w8'))
         self.assertTrue(acks.empty())
 
     def make_log(self, tmp, size=600):
@@ -125,33 +125,20 @@ class CheckpointTests(unittest.TestCase):
             self.assertFalse(changed)
             self.assertFalse(data_file.exists())
 
-    def test_ack_moves_and_saves_the_checkpoint_with_a_fingerprint(self):
+    def test_ack_moves_and_saves_the_checkpoint_with_its_window(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_file = Path(tmp) / 'positions.json'
             path = self.make_log(tmp)
             key = str(path)
             positions = {key: self.entry_for(path)}
             acks = queue.Queue()
-            acks.put((key, 0, 300))
-            acks.put((key, 0, 200))  # older ack must not move it back
+            acks.put((key, 0, 300, 'w300'))
+            acks.put((key, 0, 200, 'w200'))  # older ack must not move it back
             tail_files.apply_acks(acks, positions, {key: 0}, data_file)
             self.assertEqual(positions[key]['current_position'], 300)
-            self.assertEqual(positions[key]['window'], tail_files.window_fingerprint(path, 300))
+            self.assertEqual(positions[key]['window'], 'w300')
             saved = json.loads(data_file.read_text())
             self.assertEqual(saved[key]['current_position'], 300)
-            self.assertIsNotNone(saved[key]['window'])
-
-    def test_ack_for_a_file_that_changed_under_us_is_not_applied(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            data_file = Path(tmp) / 'positions.json'
-            path = self.make_log(tmp)
-            key = str(path)
-            positions = {key: self.entry_for(path)}
-            path.write_text('different file ' * 100)  # replaced before the ack was applied
-            acks = queue.Queue()
-            acks.put((key, 0, 300))
-            tail_files.apply_acks(acks, positions, {key: 0}, data_file)
-            self.assertEqual(positions[key]['current_position'], 0)
 
     def test_ack_for_a_rolled_file_is_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -160,7 +147,7 @@ class CheckpointTests(unittest.TestCase):
             key = str(path)
             positions = {key: self.entry_for(path)}
             acks = queue.Queue()
-            acks.put((key, 0, 300))
+            acks.put((key, 0, 300, 'w300'))
             tail_files.apply_acks(acks, positions, {key: 1}, data_file)
             self.assertEqual(positions[key]['current_position'], 0)
 
@@ -227,7 +214,7 @@ class ErrorHandlingTests(unittest.TestCase):
             dead_letter_file=self.dead,
         )
         self.assertEqual(outcome, tail_files.DEAD_LETTERED)
-        self.assertEqual(acks.get_nowait(), ('/log/a.log', 0, 8))
+        self.assertEqual(acks.get_nowait(), ('/log/a.log', 0, 8, 'w8'))
         # The next batch is not held up.
         outcome = tail_files.send_batch(
             session, 'u', entries(), acks, queue.Queue(), sleep_fn=lambda s: None,
@@ -302,7 +289,7 @@ class LivenessTests(unittest.TestCase):
         session = FakeSession([FakeResponse(201)])
         thread, acks = self.run_sender(session, entries(), lambda stop: stop.set(), 5)
         self.assertFalse(thread.is_alive())
-        self.assertEqual(acks.get_nowait(), ('/log/a.log', 0, 8))
+        self.assertEqual(acks.get_nowait(), ('/log/a.log', 0, 8, 'w8'))
 
     def test_sender_gives_up_after_the_drain_time_when_the_server_is_down(self):
         session = FakeSession([FakeResponse(503)] * 10000)
@@ -315,9 +302,9 @@ class RecordReadingTests(unittest.TestCase):
     def read(self, text, max_chars=20):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'f.log'
-            path.write_text(text, newline='')
-            with path.open('r') as fin:
-                return list(tail_files.read_complete_lines(fin, max_chars))
+            path.write_bytes(text.encode())
+            with path.open('rb') as fin:
+                return [(line, end) for line, end, window in tail_files.read_complete_lines(fin, max_chars)]
 
     def test_complete_lines_and_offsets(self):
         self.assertEqual(self.read('aa\nbb\n'), [('aa\n', 3), ('bb\n', 6)])
@@ -471,9 +458,12 @@ class CrashTests(unittest.TestCase):
         positions.setdefault(
             self.key, {'current_position': 0, 'hash': tail_files.fingerprint(self.log_file), 'window': None}
         )
-        with self.log_file.open('r') as fin:
+        with self.log_file.open('rb') as fin:
             fin.seek(positions[self.key]['current_position'])
-            batch = [({'text': line}, self.key, 0, end) for line, end in tail_files.read_complete_lines(fin)]
+            batch = [
+                ({'text': line}, self.key, 0, end, window)
+                for line, end, window in tail_files.read_complete_lines(fin)
+            ]
         return positions, batch
 
     def test_crash_after_the_server_stored_the_batch_sends_it_again_and_loses_nothing(self):
@@ -601,7 +591,7 @@ class ShutdownRoundTwoTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(len(times), 2)
         self.assertGreaterEqual(times[1] - times[0], 1.9)  # not cut short at the stop
-        self.assertEqual(acks.get_nowait(), ('/log/a.log', 0, 8))
+        self.assertEqual(acks.get_nowait(), ('/log/a.log', 0, 8, 'w8'))
 
     def test_retry_after_longer_than_the_drain_time_is_not_tried_early_and_is_logged(self):
         thread, times, acks, messages = self.run_stopped_sender(retry_after=100, drain_timeout=2)
@@ -637,16 +627,21 @@ class CheckpointRoundTwoTests(unittest.TestCase):
             tail_files.save_checkpoint(self.data, {})
         sync.assert_called_once_with(str(self.dir))
 
-    def test_directory_is_synced_when_the_dead_letter_file_is_created_only(self):
+    def test_dead_letter_directory_is_synced_on_every_write(self):
         dead = self.dir / 'dead.jsonl'
         with mock.patch.object(tail_files, 'sync_directory') as sync:
             self.assertTrue(tail_files.write_dead_letter(dead, [{'t': 1}], 400))
             self.assertTrue(tail_files.write_dead_letter(dead, [{'t': 2}], 400))
-        sync.assert_called_once_with(str(self.dir))
+        self.assertEqual(sync.call_count, 2)
 
-    def test_sync_directory_never_raises(self):
-        tail_files.sync_directory(str(self.dir))
-        tail_files.sync_directory(str(self.dir / 'missing'))
+    def test_sync_directory_reports_what_it_did(self):
+        import os
+        if os.name == 'nt':
+            self.assertFalse(tail_files.sync_directory(str(self.dir)))  # not possible here, skipped
+        else:
+            self.assertTrue(tail_files.sync_directory(str(self.dir)))
+            with self.assertRaises(OSError):
+                tail_files.sync_directory(str(self.dir / 'missing'))
 
 
 class BlockedSenderWarningTests(unittest.TestCase):
@@ -681,3 +676,221 @@ class BlockedSenderWarningTests(unittest.TestCase):
                 warnings.append(message)
         self.assertEqual(len(warnings), 1)  # three blocked tries, one warning
         self.assertIn('block delivery', warnings[0])
+
+
+class LateAckAfterRotationTests(unittest.TestCase):
+    """A batch is pending when the file is replaced. Its ack must not skip the new file."""
+
+    HEAD = 'H' * 256 + '\n'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.path = self.dir / 'app.log'
+        self.key = str(self.path)
+        self.data = self.dir / 'tail-files.json'
+        self.log = mock.Mock()
+        self.write(['old line %02d ' % n + 'o' * 40 for n in range(10)])
+        self.positions = {self.key: {
+            'current_position': 0, 'hash': tail_files.fingerprint(self.path), 'window': None,
+        }}
+        self.read_positions = {self.key: 0}
+        self.read_windows = {self.key: None}
+        self.generations = {self.key: 0}
+
+    def write(self, lines):
+        self.path.write_text(self.HEAD + ''.join(line + '\n' for line in lines))
+
+    def read_all(self):
+        position = self.read_positions[self.key]
+        batch = []
+        with self.path.open('rb') as fin:
+            fin.seek(position)
+            for line, end, window in tail_files.read_complete_lines(fin):
+                batch.append(({'text': line}, self.key, self.generations[self.key], end, window))
+        if batch:
+            self.read_positions[self.key] = batch[-1][3]
+            self.read_windows[self.key] = batch[-1][4]
+        return batch
+
+    def loop_step(self, acks):
+        """What the main loop does each pass: take acks, then check the file."""
+        tail_files.apply_acks(acks, self.positions, self.generations, self.data)
+        size = self.path.stat().st_size
+        return tail_files.check_rotation(
+            self.key, self.path, size, tail_files.fingerprint(self.path), self.positions,
+            self.read_positions, self.read_windows, self.generations, self.data, self.log,
+        )
+
+    def test_late_ack_from_the_old_file_does_not_skip_the_start_of_the_new_file(self):
+        batch = self.read_all()  # read from the old file, delivery still pending
+        self.assertEqual(len(batch), 11)
+        acks = queue.Queue()
+        tail_files.send_batch(FakeSession([FakeResponse(201)]), 'u', batch, acks, queue.Queue())
+        # The file is replaced (same first 256 bytes, longer) before the ack is looked at.
+        self.write(['new line %02d ' % n + 'n' * 60 for n in range(30)])
+        self.assertGreater(self.path.stat().st_size, batch[-1][3])
+        start = self.loop_step(acks)  # the late ack arrives, then the file is checked
+        self.assertEqual(start, 0)  # the new file is read from its first byte
+        self.assertEqual(self.positions[self.key]['current_position'], 0)
+        new_batch = self.read_all()
+        self.assertEqual(new_batch[0][0]['text'], self.HEAD)
+        self.assertEqual(len(new_batch), 31)  # no line of the new file skipped
+        self.assertEqual(self.generations[self.key], 1)
+
+    def test_ack_after_the_rotation_was_seen_is_ignored(self):
+        batch = self.read_all()
+        acks = queue.Queue()
+        tail_files.send_batch(FakeSession([FakeResponse(201)]), 'u', batch, acks, queue.Queue())
+        self.write(['new line %02d ' % n + 'n' * 60 for n in range(30)])
+        self.read_positions[self.key] = batch[-1][3]
+        size = self.path.stat().st_size
+        tail_files.check_rotation(  # the rotation is seen first
+            self.key, self.path, size, tail_files.fingerprint(self.path), self.positions,
+            self.read_positions, self.read_windows, self.generations, self.data, self.log,
+        )
+        tail_files.apply_acks(acks, self.positions, self.generations, self.data)  # then the late ack
+        self.assertEqual(self.positions[self.key]['current_position'], 0)
+
+    def test_ack_window_describes_the_file_that_was_read(self):
+        batch = self.read_all()
+        end, window = batch[-1][3], batch[-1][4]
+        self.assertEqual(window, tail_files.window_fingerprint(self.path, end))
+        self.write(['other ' * 20 for _ in range(30)])  # same head, other body
+        self.assertNotEqual(window, tail_files.window_fingerprint(self.path, end))
+
+    def test_a_growing_file_keeps_its_position(self):
+        batch = self.read_all()
+        acks = queue.Queue()
+        tail_files.send_batch(FakeSession([FakeResponse(201)]), 'u', batch, acks, queue.Queue())
+        with self.path.open('a') as f:
+            f.write('one more line\n')
+        self.loop_step(acks)
+        self.assertEqual(self.positions[self.key]['current_position'], batch[-1][3])
+        self.assertEqual(self.generations[self.key], 0)
+
+
+class DurabilityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def test_dead_letter_retry_after_a_failed_sync_syncs_again_before_it_reports_success(self):
+        dead = self.dir / 'dead.jsonl'
+        sync = mock.Mock(side_effect=[OSError('disk'), True])
+        with mock.patch.object(tail_files, 'sync_directory', sync):
+            self.assertFalse(tail_files.write_dead_letter(dead, [{'t': 1}], 400))  # file exists now
+            self.assertTrue(dead.exists())
+            self.assertTrue(tail_files.write_dead_letter(dead, [{'t': 1}], 400))
+        self.assertEqual(sync.call_count, 2)  # the second success came after a real sync
+
+    def test_batch_is_not_acknowledged_while_the_dead_letter_sync_fails(self):
+        dead = self.dir / 'dead.jsonl'
+        acks = queue.Queue()
+        session = FakeSession([FakeResponse(400), FakeResponse(400)])
+        sync = mock.Mock(side_effect=[OSError('disk'), True])
+        with mock.patch.object(tail_files, 'sync_directory', sync):
+            outcome = tail_files.send_batch(
+                session, 'u', entries(), acks, queue.Queue(), sleep_fn=lambda s: None, dead_letter_file=dead
+            )
+        self.assertEqual(outcome, tail_files.DEAD_LETTERED)
+        self.assertEqual(len(session.posted), 2)  # tried again after the failed sync
+        self.assertEqual(acks.qsize(), 1)
+
+    def make(self):
+        path = self.dir / 'a.log'
+        path.write_text('x' * 300)
+        key = str(path)
+        positions = {key: {'current_position': 0, 'hash': tail_files.fingerprint(path), 'window': None}}
+        return key, positions, self.dir / 'tail-files.json'
+
+    def test_offset_does_not_move_while_the_checkpoint_sync_fails(self):
+        key, positions, data = self.make()
+        acks = queue.Queue()
+        acks.put((key, 0, 200, 'w200'))
+        carry, warnings = {}, []
+        with mock.patch.object(tail_files, 'sync_directory', side_effect=OSError('disk')):
+            moved = tail_files.apply_acks(acks, positions, {key: 0}, data, carry, warnings.append)
+        self.assertFalse(moved)
+        self.assertEqual(positions[key]['current_position'], 0)  # in memory too
+        self.assertEqual(len(warnings), 1)
+        self.assertIn(key, carry)  # kept for the next try
+        # The next pump, with the folder flush working, moves it.
+        with mock.patch.object(tail_files, 'sync_directory', return_value=True):
+            moved = tail_files.apply_acks(queue.Queue(), positions, {key: 0}, data, carry, warnings.append)
+        self.assertTrue(moved)
+        self.assertEqual(positions[key]['current_position'], 200)
+        self.assertEqual(carry, {})
+
+    def test_save_checkpoint_reports_a_failed_directory_sync(self):
+        with mock.patch.object(tail_files, 'sync_directory', side_effect=OSError('disk')):
+            with self.assertRaises(OSError):
+                tail_files.save_checkpoint(self.dir / 'tail-files.json', {})
+
+
+class StopFlagTests(unittest.TestCase):
+    def test_flag_holds_no_lock(self):
+        import threading
+        flag = tail_files.StopFlag()
+        lock_types = (threading.Event, threading.Condition, type(threading.Lock()), type(threading.RLock()))
+        self.assertFalse([v for v in vars(flag).values() if isinstance(v, lock_types)])
+
+    def test_handler_stops_a_thread_that_is_waiting_on_the_flag(self):
+        import threading
+        flag = tail_files.StopFlag()
+        handler = tail_files.make_stop_handler(flag)
+        done = []
+        waiter = threading.Thread(target=lambda: done.append(flag.wait(30)), daemon=True)
+        waiter.start()
+        time.sleep(0.3)
+        started = time.monotonic()
+        handler(2, None)  # what a signal does
+        waiter.join(5)
+        self.assertFalse(waiter.is_alive())
+        self.assertEqual(done, [True])
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_handler_returns_while_a_thread_holds_the_lock_of_a_threading_event(self):
+        """The handler of an Event-based flag would wait for this lock. This one must not."""
+        import threading
+        flag = tail_files.StopFlag()
+        handler = tail_files.make_stop_handler(flag)
+        event = threading.Event()  # stands for the old flag. Its lock is taken, as inside Event.wait.
+        with event._cond:
+            thread = threading.Thread(target=handler, args=(15, None), daemon=True)
+            thread.start()
+            thread.join(2)
+            self.assertFalse(thread.is_alive())
+        self.assertTrue(flag.is_set())
+
+    def test_a_real_signal_ends_the_wait(self):
+        import signal, threading
+        flag = tail_files.StopFlag()
+        previous = signal.signal(signal.SIGINT, tail_files.make_stop_handler(flag))
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        timer = threading.Timer(0.3, lambda: signal.raise_signal(signal.SIGINT))
+        timer.start()
+        started = time.monotonic()
+        self.assertTrue(flag.wait(20))
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_wait_times_out(self):
+        flag = tail_files.StopFlag()
+        started = time.monotonic()
+        self.assertFalse(flag.wait(0.3))
+        self.assertTrue(0.25 <= time.monotonic() - started < 3)
+
+
+class DroppedWarningTests(unittest.TestCase):
+    def test_a_warning_the_log_queue_dropped_is_tried_again(self):
+        full = queue.Queue(maxsize=1)
+        full.put('busy')
+        state = {}
+        tail_files.warn_blocked(full, 401, state, interval=300, clock=lambda: 1000.0)
+        self.assertEqual(state, {})  # not delivered, so not counted as sent
+        full.get_nowait()
+        tail_files.warn_blocked(full, 401, state, interval=300, clock=lambda: 1001.0)
+        self.assertEqual(state['last'], 1001.0)
+        self.assertEqual(full.qsize(), 1)

@@ -384,7 +384,7 @@ def main(argv=None):
             filenames.append(filename)
             # hash None: the file fingerprint is taken once it has 256 bytes.
             file_positions.setdefault(str(filename), {"current_position": 0, "hash": None, "window": None})
-    save_checkpoint(data_file, file_positions)
+    save_checkpoint_best_effort(data_file, file_positions, log)
 
     # The durable checkpoint (file_positions, saved to data_file) only moves
     # when the sender reports a delivered batch. read_positions is how far this
@@ -393,16 +393,15 @@ def main(argv=None):
         str(filename): file_positions[str(filename)]["current_position"]
         for filename in filenames
     }
+    read_windows = {str(filename): file_positions[str(filename)]["window"] for filename in filenames}
     generations = {str(filename): 0 for filename in filenames}
 
     event_queue = multiprocessing.Queue(maxsize=max_queue_size)
     logging_queue = multiprocessing.Queue(maxsize=max_queue_size)
     ack_queue = multiprocessing.Queue(maxsize=ACK_QUEUE_SIZE)
     stop_event = multiprocessing.Event()  # tells the sender to drain and exit
-    stopping = threading.Event()  # tells this process to stop reading
-
-    def _request_stop(signum, frame):
-        stopping.set()
+    stopping = StopFlag()  # tells this process to stop reading. Safe to set in a signal handler.
+    _request_stop = make_stop_handler(stopping)
 
     for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
         if hasattr(signal, name):
@@ -425,10 +424,12 @@ def main(argv=None):
     )
     sender_process.start()
 
+    carried_acks = {}  # acknowledgements that could not be saved yet
+
     def pump():
         """Print the sender's log lines and move checkpoints for delivered batches."""
         drain_log_queue(logging_queue, log)
-        apply_acks(ack_queue, file_positions, generations, data_file)
+        apply_acks(ack_queue, file_positions, generations, data_file, carried_acks, log.warning)
 
     def should_stop():
         # A sender that died on its own would leave the queue full for good.
@@ -461,27 +462,17 @@ def main(argv=None):
             if fp is None:
                 log.debug(f"Waiting for {filename=} to reach at least {FINGERPRINT_BYTES} bytes")
                 continue
-            entry = file_positions[key]
-            current_position = read_positions[key]
-            if entry["hash"] is None:
-                entry["hash"] = fp
-                save_checkpoint(data_file, file_positions)
-            elif is_rotated(entry, fp, current_position, size, filename):
-                log.info(f"{filename=} was rolled or replaced, reading it from the start")
-                current_position = 0
-                read_positions[key] = 0
-                # Batches already queued for the old content must not move the checkpoint.
-                generations[key] += 1
-                file_positions[key] = {"current_position": 0, "hash": fp, "window": None}
-                save_checkpoint(data_file, file_positions)
+            current_position = check_rotation(
+                key, filename, size, fp, file_positions, read_positions, read_windows, generations, data_file, log
+            )
             if current_position == size:
                 log.debug(f"No new data for {filename=}")
                 continue
             log.debug(f"Found {current_position=}")
             try:
-                with filename.open("r") as fin:
+                with filename.open("rb") as fin:
                     fin.seek(current_position)
-                    for line, end in read_complete_lines(fin, MAX_RECORD_CHARS, log.warning):
+                    for line, end, window in read_complete_lines(fin, MAX_RECORD_BYTES, log.warning):
                         item = {
                             "index": index,
                             "host": host,
@@ -489,9 +480,10 @@ def main(argv=None):
                             "sourcetype": sourcetype,
                             "text": line,
                         }
-                        if not put_event((item, key, generations[key], end)):
+                        if not put_event((item, key, generations[key], end, window)):
                             break
                         current_position = end
+                        read_windows[key] = window
                         found_data = True
             except OSError:
                 log.exception(f"Could not read {filename=}, will try again")
@@ -546,7 +538,7 @@ REQUEST_TIMEOUT = 60  # seconds
 DRAIN_TIMEOUT = 30  # seconds to deliver queued events when stopping
 AUTH_WARNING_INTERVAL = 300  # seconds between "credentials block delivery" warnings
 ACK_QUEUE_SIZE = 1000  # delivery reports kept at most. A dropped one only delays the checkpoint.
-MAX_RECORD_CHARS = 1_000_000  # longer lines are cut to this length
+MAX_RECORD_BYTES = 1_000_000  # longer lines are cut to this length
 FINGERPRINT_BYTES = 256
 
 DELIVERED = "delivered"
@@ -559,12 +551,74 @@ STOPPED = "stopped"
 RETRYABLE_CLIENT_ERRORS = {401, 403, 408, 429}
 
 
+class StopFlag:
+    """A stop request that is safe to set from a signal handler.
+
+    Setting it only stores a value. It takes no lock, writes no log line and
+    calls no Event method, so it cannot stall a thread that is in the middle of
+    a ``threading.Event`` call. ``wait`` checks the flag in short steps.
+    """
+
+    def __init__(self):
+        self._stop = False
+
+    def set(self):
+        self._stop = True
+
+    def is_set(self):
+        return self._stop
+
+    def wait(self, timeout=None):
+        end = None if timeout is None else monotonic() + timeout
+        while not self._stop:
+            step = 0.1
+            if end is not None:
+                remaining = end - monotonic()
+                if remaining <= 0:
+                    break
+                step = min(step, remaining)
+            sleep(step)
+        return self._stop
+
+
+def make_stop_handler(flag):
+    def _request_stop(signum, frame):
+        flag.set()
+    return _request_stop
+
+
+def check_rotation(key, filename, size, fp, file_positions, read_positions, read_windows, generations, data_file, log):
+    """Adopt a first fingerprint, or reset a file that was rolled or replaced.
+
+    Returns the position to read from. A reset moves the generation on, so
+    acknowledgements for the old content are ignored from then on.
+    """
+    entry = file_positions[key]
+    current_position = read_positions[key]
+    if entry["hash"] is None:
+        entry["hash"] = fp
+        save_checkpoint_best_effort(data_file, file_positions, log)
+    elif is_rotated(entry, fp, current_position, size, filename, read_windows.get(key)):
+        log.info(f"{filename=} was rolled or replaced, reading it from the start")
+        current_position = 0
+        read_positions[key] = 0
+        read_windows[key] = None
+        generations[key] += 1
+        file_positions[key] = {"current_position": 0, "hash": fp, "window": None}
+        save_checkpoint_best_effort(data_file, file_positions, log)
+    return current_position
+
+
 def _log(logging_queue, level, message):
-    """Put a log line for the main process. Never blocks: a full queue drops the line."""
+    """Put a log line for the main process. Never blocks: a full queue drops the line.
+
+    Returns True if the line was queued.
+    """
     try:
         logging_queue.put_nowait((level, message))
     except queue.Full:
-        pass
+        return False
+    return True
 
 
 def drain_log_queue(logging_queue, log):
@@ -594,17 +648,22 @@ def put_with_stop(event_queue, entry, should_stop, on_full, timeout=1):
 
 
 def warn_blocked(logging_queue, status, state, interval=AUTH_WARNING_INTERVAL, clock=monotonic):
-    """Warn at most once per ``interval`` seconds that credentials or permission block delivery."""
+    """Try to warn, at most once per ``interval`` seconds, that credentials or permission block delivery.
+
+    The line goes through the log queue, which drops lines when it is full. A
+    dropped warning is tried again on the next 401 or 403.
+    """
     now = clock()
     last = state.get("last")
     if last is not None and now - last < interval:
         return
-    state["last"] = now
-    _log(
+    queued = _log(
         logging_queue, logging.WARNING,
         f"Delve answered {status}: the credentials or permissions used by this shipper "
         f"block delivery. Events are kept and retried. Check the username, password or token.",
     )
+    if queued:
+        state["last"] = now
 
 
 _auth_warning_state = {}
@@ -651,8 +710,12 @@ def is_permanent_error(status_code):
 
 
 def write_dead_letter(path, events, status_code):
-    """Append the events of a rejected batch to the dead-letter file. True if saved."""
-    created = not os.path.exists(path)
+    """Append the events of a rejected batch to the dead-letter file. True if saved.
+
+    True means the lines are written and flushed to disk and, where the platform
+    can do it, the folder entry is flushed too. After a failure the same batch
+    is tried again, so the file can hold the same events twice.
+    """
     try:
         with open(path, "a", encoding="utf-8") as fout:
             stamp = datetime.now(timezone.utc).isoformat()
@@ -660,8 +723,9 @@ def write_dead_letter(path, events, status_code):
                 fout.write(json.dumps({"time": stamp, "status": status_code, "event": event}) + "\n")
             fout.flush()
             os.fsync(fout.fileno())
-        if created:
-            sync_directory(os.path.dirname(os.path.abspath(path)))
+        # Every time, not only when the file is new: a retry after a failed
+        # sync must not report success for a directory entry that is not on disk.
+        sync_directory(os.path.dirname(os.path.abspath(path)))
     except OSError:
         return False
     return True
@@ -735,7 +799,7 @@ def deliver_batch(session, url, events, logging_queue, sleep_fn=sleep, give_up=N
 
 
 def send_batch(session, url, batch, ack_queue, logging_queue, sleep_fn=sleep, give_up=None, dead_letter_file=None):
-    """Deliver a batch of (event, filename, generation, end_position), then report it.
+    """Deliver a batch of (event, filename, generation, end_position, window), then report it.
 
     The ack is only put on ``ack_queue`` once the batch is delivered or saved to
     the dead-letter file. It is what lets the main process move the saved file
@@ -746,13 +810,16 @@ def send_batch(session, url, batch, ack_queue, logging_queue, sleep_fn=sleep, gi
     )
     if outcome == STOPPED:
         return outcome
+    # The window is a hash of the bytes before ``end``, taken from the file as it
+    # was read. It ties the ack to that content, not to whatever the path holds later.
     ends = {}
-    for _, filename, generation, end in batch:
+    for _, filename, generation, end, window in batch:
         key = (filename, generation)
-        ends[key] = max(end, ends.get(key, 0))
-    for (filename, generation), end in ends.items():
+        if key not in ends or end > ends[key][0]:
+            ends[key] = (end, window)
+    for (filename, generation), (end, window) in ends.items():
         try:
-            ack_queue.put_nowait((filename, generation, end))
+            ack_queue.put_nowait((filename, generation, end, window))
         except queue.Full:
             # Later acks for the same file cover this one. At worst some events are sent twice after a restart.
             _log(logging_queue, logging.WARNING, "Ack queue is full, delaying the checkpoint")
@@ -791,13 +858,16 @@ def window_fingerprint(path, position):
     return hashlib.sha256(window).hexdigest()
 
 
-def is_rotated(entry, current_fingerprint, read_position, size, path):
+def is_rotated(entry, current_fingerprint, read_position, size, path, read_window=None):
     """True if the file at this path is not the one the saved position belongs to.
 
     It is when the head of the file changed, the file is shorter than where we
-    have read, or the bytes just before the saved (acknowledged) offset changed.
+    have read, or the bytes just before the saved (acknowledged) offset, or just
+    before the offset we have read to, changed.
     """
     if entry["hash"] != current_fingerprint or read_position > size:
+        return True
+    if read_position > 0 and read_window is not None and window_fingerprint(path, read_position) != read_window:
         return True
     saved = entry["current_position"]
     if saved > 0 and window_fingerprint(path, saved) != entry.get("window"):
@@ -806,25 +876,27 @@ def is_rotated(entry, current_fingerprint, read_position, size, path):
 
 
 def sync_directory(directory):
-    """Flush a directory entry to disk after a create or replace. Best effort.
+    """Flush a directory entry to disk after a create or replace.
 
-    Windows cannot open a directory like this, so there it does nothing and the
-    rename relies on the file system's own journal.
+    Returns True when flushed, and False where the platform cannot do it
+    (Windows cannot open a directory like this, so there the shipper relies on
+    the file system). Raises OSError if the platform can and it failed.
     """
-    try:
-        fd = os.open(directory, os.O_RDONLY)
-    except (OSError, AttributeError):
-        return
+    if os.name == "nt":
+        return False
+    fd = os.open(directory, os.O_RDONLY)
     try:
         os.fsync(fd)
-    except OSError:
-        pass
     finally:
         os.close(fd)
+    return True
 
 
 def save_checkpoint(data_file, positions):
-    """Write the checkpoint so a crash leaves either the old or the new file, never half of one."""
+    """Write the checkpoint so a crash leaves either the old or the new file, never half of one.
+
+    Raises OSError if the write, the replace or the folder flush failed.
+    """
     tmp = data_file.with_name(data_file.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as fout:
         json.dump(positions, fout)
@@ -832,6 +904,14 @@ def save_checkpoint(data_file, positions):
         os.fsync(fout.fileno())
     os.replace(tmp, data_file)
     sync_directory(os.path.dirname(os.path.abspath(data_file)))
+
+
+def save_checkpoint_best_effort(data_file, positions, log):
+    """Save the checkpoint for a change that does not move an offset forward (a failure is only logged)."""
+    try:
+        save_checkpoint(data_file, positions)
+    except OSError as e:
+        log.warning(f"Could not save the checkpoint {data_file}: {e}")
 
 
 def load_checkpoint(data_file, log):
@@ -881,58 +961,101 @@ def load_checkpoint(data_file, log):
     return positions
 
 
-def read_complete_lines(fin, max_chars=MAX_RECORD_CHARS, warn=None):
-    """Yield (line, end_offset) for each complete line from the current position.
+def _window_before(fin):
+    """Hash of the (up to 256) bytes before the current position of an open binary file.
 
-    A line at the end of the file without its newline yet is left for the next
-    pass, and the reader does not wait for it. A line longer than ``max_chars``
-    is cut to that length and the rest of it is skipped.
+    Read from the same open file, so it describes the file that was read even if
+    the path is replaced a moment later. The position is restored.
+    """
+    end = fin.tell()
+    start = max(0, end - FINGERPRINT_BYTES)
+    fin.seek(start)
+    data = fin.read(end - start)
+    fin.seek(end)
+    return hashlib.sha256(data).hexdigest() if len(data) == end - start else None
+
+
+def _text(raw):
+    return raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
+def read_complete_lines(fin, max_bytes=MAX_RECORD_BYTES, warn=None):
+    """Yield (line, end_offset, window) for each complete line from the current position.
+
+    ``fin`` is a file opened in binary mode. Lines are decoded as UTF-8. A line
+    at the end of the file without its newline yet is left for the next pass, and
+    the reader does not wait for it. A line longer than ``max_bytes`` is cut to
+    that length and the rest of it is skipped. ``window`` ties the end offset to
+    the content that was read (see ``_window_before``).
     """
     while True:
         start = fin.tell()
-        line = fin.readline(max_chars + 1)
+        line = fin.readline(max_bytes + 1)
         if not line:
             return
-        if line.endswith("\n"):
-            yield line, fin.tell()
+        if line.endswith(b"\n"):
+            yield _text(line), fin.tell(), _window_before(fin)
             continue
-        if len(line) > max_chars:
+        if len(line) > max_bytes:
             while True:
                 chunk = fin.readline(65536)
-                if not chunk or chunk.endswith("\n"):
+                if not chunk or chunk.endswith(b"\n"):
                     break
             if not chunk:
                 fin.seek(start)  # the end of the line is not written yet
                 return
             if warn:
-                warn(f"Line over {max_chars} characters was cut")
-            yield line[:max_chars] + "\n", fin.tell()
+                warn(f"Line over {max_bytes} bytes was cut")
+            yield _text(line[:max_bytes]) + "\n", fin.tell(), _window_before(fin)
             continue
         fin.seek(start)  # a partial line, wait for the rest
         return
 
 
-def apply_acks(ack_queue, file_positions, generations, data_file):
-    """Move saved file positions forward for delivered batches and write them."""
-    changed = False
+def apply_acks(ack_queue, file_positions, generations, data_file, carry=None, warn=None):
+    """Move saved file positions forward for delivered batches and write them.
+
+    An ack counts only if it belongs to the file's current generation. It carries
+    the window of the content that was read, so it never looks at the file again
+    and a late ack from a replaced file cannot describe the replacement. The
+    position moves in memory only if the checkpoint was saved (file and, where the
+    platform can, folder). If saving fails the acks wait in ``carry`` for the next call.
+    """
+    carry = {} if carry is None else carry
     while True:
         try:
-            filename, generation, end = ack_queue.get_nowait()
+            filename, generation, end, window = ack_queue.get_nowait()
         except queue.Empty:
             break
+        if filename not in carry or end > carry[filename][1]:
+            carry[filename] = (generation, end, window)
+    updates = {}
+    for filename, (generation, end, window) in list(carry.items()):
         entry = file_positions.get(filename)
-        if entry is None or generations.get(filename) != generation:
-            continue  # the file was rolled since this batch was read
-        if end > entry["current_position"]:
-            window = window_fingerprint(filename, end)
-            if window is None or fingerprint(filename) != entry["hash"]:
-                continue  # the file changed under us. Keep the old position.
-            entry["current_position"] = end
-            entry["window"] = window
-            changed = True
-    if changed:
+        if entry is None or generations.get(filename) != generation or window is None:
+            del carry[filename]  # the file was rolled since this batch was read
+        elif end > entry["current_position"]:
+            updates[filename] = (end, window)
+        else:
+            del carry[filename]
+    if not updates:
+        return False
+    old = {f: (file_positions[f]["current_position"], file_positions[f]["window"]) for f in updates}
+    for filename, (end, window) in updates.items():
+        file_positions[filename]["current_position"] = end
+        file_positions[filename]["window"] = window
+    try:
         save_checkpoint(data_file, file_positions)
-    return changed
+    except OSError as e:
+        for filename, (position, window) in old.items():
+            file_positions[filename]["current_position"] = position
+            file_positions[filename]["window"] = window
+        if warn:
+            warn(f"Could not save the checkpoint, keeping the old position and trying again: {e}")
+        return False
+    for filename in updates:
+        carry.pop(filename, None)
+    return True
 
 
 def sender_process_main(*args, **kwargs):
