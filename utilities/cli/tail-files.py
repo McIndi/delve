@@ -67,7 +67,16 @@ class ClientCredentialsAuth(requests.auth.AuthBase):
             },
             verify=self._verify,
             timeout=30,
+            # A 307 or 308 would send the client secret to wherever the issuer points.
+            allow_redirects=False,
         )
+        if 300 <= response.status_code < 400:
+            raise requests.HTTPError(
+                f"Token endpoint answered {response.status_code} (a redirect). "
+                f"Redirects are not followed, so the client secret is not sent elsewhere. "
+                f"Check the token URL.",
+                response=response,
+            )
         response.raise_for_status()
         payload = response.json()
         self._token = payload["access_token"]
@@ -892,18 +901,42 @@ def sync_directory(directory):
     return True
 
 
-def save_checkpoint(data_file, positions):
-    """Write the checkpoint so a crash leaves either the old or the new file, never half of one.
-
-    Raises OSError if the write, the replace or the folder flush failed.
-    """
+def _write_file_atomically(data_file, content):
+    """Write ``content`` to a temp file, flush its data to disk, then replace ``data_file``."""
     tmp = data_file.with_name(data_file.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as fout:
-        json.dump(positions, fout)
+        fout.write(content)
         fout.flush()
         os.fsync(fout.fileno())
     os.replace(tmp, data_file)
-    sync_directory(os.path.dirname(os.path.abspath(data_file)))
+
+
+def save_checkpoint(data_file, positions):
+    """Write the checkpoint so a crash leaves either the old or the new file, never half of one.
+
+    The new data is flushed to disk before the replace, and the folder is flushed
+    after it. If the folder flush fails, the old checkpoint is put back (best
+    effort), so a restart does not load an offset the shipper did not keep, and
+    OSError is raised so the caller keeps the old position.
+    """
+    try:
+        previous = data_file.read_text(encoding="utf-8")
+    except OSError:
+        previous = None
+    _write_file_atomically(data_file, json.dumps(positions))
+    directory = os.path.dirname(os.path.abspath(data_file))
+    try:
+        sync_directory(directory)
+    except OSError:
+        try:
+            if previous is None:
+                data_file.unlink()
+            else:
+                _write_file_atomically(data_file, previous)
+            sync_directory(directory)
+        except OSError:
+            pass  # the original error below is the one to report
+        raise
 
 
 def save_checkpoint_best_effort(data_file, positions, log):

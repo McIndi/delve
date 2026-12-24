@@ -894,3 +894,111 @@ class DroppedWarningTests(unittest.TestCase):
         tail_files.warn_blocked(full, 401, state, interval=300, clock=lambda: 1001.0)
         self.assertEqual(state['last'], 1001.0)
         self.assertEqual(full.qsize(), 1)
+
+
+class CheckpointFlushOrderTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.data = self.dir / 'tail-files.json'
+        self.old = {'/a': {'current_position': 5, 'hash': 'h', 'window': 'w'}}
+        self.new = {'/a': {'current_position': 99, 'hash': 'h', 'window': 'w2'}}
+
+    def test_data_is_flushed_before_the_replace_and_the_folder_after(self):
+        calls = []
+        real_fsync, real_replace = tail_files.os.fsync, tail_files.os.replace
+        with mock.patch.object(tail_files.os, 'fsync', side_effect=lambda fd: (calls.append('fsync'), real_fsync(fd))[1]), \
+                mock.patch.object(tail_files.os, 'replace', side_effect=lambda a, b: (calls.append('replace'), real_replace(a, b))[1]), \
+                mock.patch.object(tail_files, 'sync_directory', side_effect=lambda d: calls.append('sync_directory')):
+            tail_files.save_checkpoint(self.data, self.new)
+        self.assertEqual(calls, ['fsync', 'replace', 'sync_directory'])
+
+    def test_failed_folder_flush_leaves_the_old_checkpoint_on_disk(self):
+        tail_files.save_checkpoint(self.data, self.old)
+        sync = mock.Mock(side_effect=[OSError('disk'), True])
+        with mock.patch.object(tail_files, 'sync_directory', sync):
+            with self.assertRaises(OSError):
+                tail_files.save_checkpoint(self.data, self.new)
+        # A restart now loads the old offset, not the new one.
+        self.assertEqual(tail_files.load_checkpoint(self.data, mock.Mock()), self.old)
+
+    def test_failed_folder_flush_of_a_first_checkpoint_leaves_none(self):
+        with mock.patch.object(tail_files, 'sync_directory', side_effect=OSError('disk')):
+            with self.assertRaises(OSError):
+                tail_files.save_checkpoint(self.data, self.new)
+        self.assertFalse(self.data.exists())
+        self.assertEqual(tail_files.load_checkpoint(self.data, mock.Mock()), {})
+
+    def test_offset_stays_old_in_memory_and_on_disk_after_a_failed_flush(self):
+        path = self.dir / 'a.log'
+        path.write_text('x' * 300)
+        key = str(path)
+        positions = {key: {'current_position': 0, 'hash': tail_files.fingerprint(path), 'window': None}}
+        tail_files.save_checkpoint(self.data, positions)
+        acks = queue.Queue()
+        acks.put((key, 0, 200, 'w200'))
+        sync = mock.Mock(side_effect=[OSError('disk'), True])
+        with mock.patch.object(tail_files, 'sync_directory', sync):
+            moved = tail_files.apply_acks(acks, positions, {key: 0}, self.data, {}, lambda m: None)
+        self.assertFalse(moved)
+        self.assertEqual(positions[key]['current_position'], 0)
+        self.assertEqual(tail_files.load_checkpoint(self.data, mock.Mock())[key]['current_position'], 0)
+
+
+class TokenRedirectTests(unittest.TestCase):
+    """A real redirect between two local servers: the second must never get the secret."""
+
+    def serve(self, handler):
+        import http.server, threading
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def check(self, status):
+        import http.server
+        seen = []
+
+        class Target(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(b'{"access_token": "t", "expires_in": 60}')
+
+            def log_message(self, *a):
+                pass
+
+        target = self.serve(Target)
+
+        class Redirector(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('Content-Length', 0)))
+                self.send_response(status)
+                self.send_header('Location', f'http://127.0.0.1:{target.server_port}/token')
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        redirector = self.serve(Redirector)
+        auth = tail_files.ClientCredentialsAuth(
+            f'http://127.0.0.1:{redirector.server_port}/token', 'delve-ingest', 'the-secret'
+        )
+        with self.assertRaises(requests.HTTPError) as ctx:
+            auth._fetch()
+        self.assertIn('redirect', str(ctx.exception).lower())
+        self.assertEqual(seen, [])  # the secret never reached the second server
+        self.assertIsNone(auth._token)
+
+    def test_307_is_an_error_and_is_not_followed(self):
+        self.check(307)
+
+    def test_308_is_an_error_and_is_not_followed(self):
+        self.check(308)
+
+    def test_302_is_an_error_too(self):
+        self.check(302)
