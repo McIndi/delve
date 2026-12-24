@@ -25,7 +25,7 @@ x-delve-env: &delve-env
 services:
   db:
     <<: *hardened
-    # postgres 17.12 on Debian bookworm. The digest is the pin, the tag is a label.
+    # postgres 17.12-bookworm. The digest is the pin, the tag is a label.
     image: docker.io/library/postgres:17.12-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8
     # Run as the image's postgres user (uid 999) so the entrypoint never needs root.
     user: "999:999"
@@ -102,12 +102,14 @@ services:
       - /tmp
       - /app/log:mode=1777
     healthcheck:
-      # No HTTP port and no procps in the image: look for the qcluster process in /proc.
+      # No HTTP port and no procps in the image: look in /proc for a process whose whole
+      # argv is exactly `python manage.py qcluster`. The check's own argv differs, so it
+      # cannot match itself.
       test:
         - CMD
         - python
         - -c
-        - "import glob,sys; sys.exit(0 if any(b'qcluster' in open(p,'rb').read() for p in glob.glob('/proc/[0-9]*/cmdline')) else 1)"
+        - "import glob,sys; want=[b'python',b'manage.py',b'qcluster']; sys.exit(0 if any(open(p,'rb').read().rstrip(b'\\0').split(b'\\0')==want for p in glob.glob('/proc/[0-9]*/cmdline')) else 1)"
       interval: 30s
       timeout: 5s
       retries: 3
