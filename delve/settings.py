@@ -78,6 +78,11 @@ https://docs.djangoproject.com/en/5.0/ref/settings/
 
 # DELVE_REQUEST_ALLOWED_NETWORKS: Comma-separated host names or CIDRs the request search command may reach even if they are internal. Default: '' (public addresses only).
 
+# DELVE_API_THROTTLE_ANON: REST API rate limit per client IP for unauthenticated requests, including failed Basic auth attempts. Format 'count/period' (period: sec, min, hour, day). Default: '60/min'.
+# DELVE_API_THROTTLE_USER: REST API rate limit per authenticated user. Default: '600/min'.
+# DELVE_API_THROTTLE_INGEST: REST API rate limit per user for the ingress/ endpoint and for the ingest service user, kept apart from the user limit. Default: '6000/min'.
+# DELVE_API_THROTTLE_NUM_PROXIES: Number of reverse proxies in front of Delve, used to find the client IP in X-Forwarded-For. Default: 0 (use the socket address, ignore X-Forwarded-For).
+
 # Note: Please keep this list up to date with any new environment variables added to the settings.
 
 import os
@@ -85,6 +90,8 @@ import sys
 import json
 from pathlib import Path
 import logging.config
+
+from delve.throttle_config import rate_from_env, num_proxies_from_env
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -413,13 +420,26 @@ REST_FRAMEWORK = {
     'PAGE_SIZE': 100,  # Default page size
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'events.authentication.IngestJWTAuthentication',  # Bearer-JWT machine ingestion (env-gated; no-op when DELVE_INGEST_ENABLED is off)
-        'rest_framework.authentication.BasicAuthentication',  # Basic authentication
+        'events.authentication.ThrottledBasicAuthentication',  # Basic authentication, failed attempts count against the anon rate limit
         'rest_framework.authentication.SessionAuthentication',  # Session authentication
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',  # Default permission class
         'events.permissions.IsOwner',  # Custom permission class
     ],
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'events.throttling.GeneralUserRateThrottle',
+        'events.throttling.IngestRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': rate_from_env('DELVE_API_THROTTLE_ANON', '60/min'),
+        'user': rate_from_env('DELVE_API_THROTTLE_USER', '600/min'),
+        'ingest': rate_from_env('DELVE_API_THROTTLE_INGEST', '6000/min'),
+    },
+    # 0 means the client IP is REMOTE_ADDR. DRF's default (None) trusts the whole
+    # X-Forwarded-For header, which a client can rotate to dodge the limit.
+    'NUM_PROXIES': num_proxies_from_env('DELVE_API_THROTTLE_NUM_PROXIES', 0),
 }
 
 # Media files settings

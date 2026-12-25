@@ -34,8 +34,15 @@ from datetime import datetime, timezone
 from django.conf import settings
 from django.contrib.auth import get_user_model
 
-from rest_framework.authentication import BaseAuthentication, get_authorization_header
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.authentication import (
+    BaseAuthentication,
+    BasicAuthentication,
+    get_authorization_header,
+)
+from rest_framework.exceptions import AuthenticationFailed, Throttled
+from rest_framework.throttling import AnonRateThrottle
+
+from events.throttling import BasicAttemptLimiter
 
 from mozilla_django_oidc.auth import OIDCAuthenticationBackend
 
@@ -166,3 +173,27 @@ class IngestJWTAuthentication(BaseAuthentication):
         if not user.is_active:
             raise AuthenticationFailed('Ingest service user is disabled.')
         return user
+
+
+class ThrottledBasicAuthentication(BasicAuthentication):
+    """Basic auth where wrong passwords count against the anon rate limit.
+
+    DRF runs authentication before throttles, so this class does its own
+    counting. Each Basic attempt reserves a slot for the client IP first
+    (``BasicAttemptLimiter``). Over the limit, the request gets 429 and the
+    password is not checked, so a correct guess is not accepted either. A
+    correct password gives the slot back, so only wrong passwords stay counted.
+    """
+
+    def authenticate(self, request):
+        header = get_authorization_header(request).split()
+        if not header or header[0].lower() != b'basic':
+            return super().authenticate(request)
+        limiter = BasicAttemptLimiter(AnonRateThrottle().get_ident(request))
+        wait = limiter.reserve()
+        if wait:
+            raise Throttled(wait=wait)
+        result = super().authenticate(request)
+        if result is not None:
+            limiter.release()
+        return result
